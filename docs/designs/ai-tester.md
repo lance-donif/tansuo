@@ -83,7 +83,7 @@ AI 测试员是一套给研发、测试、产品使用的测试工具。开发�
 
 *   **DSH**：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，一个开源的 AI 代理运行框架，自带 Web 界面，功能都以插件形式扩展。目前还是开发者预览版。
 *   **蜂巢模式**：多个 AI 代理分工协作的工作方式，由一个统筹代理分配任务，其余代理并行执行，并在同一块看板上交流。
-*   **项目知识库**：AI 在测试过程中自己生成并维护的资料。纯本地模式下（未配置或不可达共享文件夹）直接读写本地 `kb/<项目>/`；接入共享文件夹后，权威副本存放在 `meta/kb/<项目>/`，由 `aitest` 单点合入、本地只读拉取。包括结构化专有名词表（`glossary.yaml`）、组件操作说明（`components.yaml`）和可复用的步骤片段（`snippets/`，例如"登录 + 验证码""操作某种特殊下拉框"）。用户不需要预先提供任何代码。
+*   **项目知识库**：AI 在测试过程中自己生成并维护的资料。纯本地模式下（未配置或不可达共享文件夹）直接读写本地 `kb/<项目>/`；接入共享文件夹后，权威副本存放在 `meta/kb/<项目>/`，由 `aitest` 单点合入、本地只读拉取。包括按词条/组件拆分的 Markdown（含 YAML Frontmatter）文件（`glossary/*.md` 专有名词、`components/*.md` 特殊组件操作说明）和可复用的步骤片段（`snippets/*.ts`，例如"登录 + 验证码""操作某种特殊下拉框"），由 `minisearch` + Node 26 内置 `Intl.Segmenter`（叠加专有名词词典优先匹配）提供全内存离线检索。用户不需要预先提供任何代码。
 
 ### 已定的架构选择
 
@@ -121,19 +121,26 @@ flowchart LR
 
 ### 技能包的组成
 
-#### 技能说明（给 AI 读）
+#### 技能说明（`skills/`，平铺 `<kebab-case>/SKILL.md` 兼容 DSH `/` 发现，共 3 个自建 + 6 个开源 MIT）
 
-*   **`ai-tester` 统筹**：判断输入是网址加一句话，还是需求文档，然后按顺序调用下面几个技能。
-*   **`case-design` 用例设计**：按增删改查、边界值、正交组合、状态联动四类方法拆分测试点，直接写成 YAML。正交组合交给 PICT 生成，不手写组合算法。
-*   **`explore-and-record` 探索录制**：统一承担页面探索与定位器修复，由 AI 直接通过 Playwright MCP 操作页面并生成标准 `.spec.ts` 脚本（不引入 Playwright 内置的 `planner`/`healer` 代理）。开始前先读项目知识库，有现成步骤片段就通过 `#snippets/<name>` 复用；新摸索出的特殊组件操作方法写回知识库。修复时仅允许修改 `kind: action` 步骤的定位器和等待逻辑，不能触及 `kind: assert` 步骤与 `approvals/` 目录。
-*   **`triage` 失败归类**：对照报告解释失败原因，只给建议，不修改断言。
-*   **`knowledge` 知识库**：读写本地 `kb/<项目>/`（`glossary.yaml` 专有名词表、`components.yaml` 特殊组件操作说明、`snippets/` 步骤片段）。配置了共享文件夹时，探索前调用 `aitest sync` 只读拉取 `meta/kb/<项目>/` 与 `meta/nodes.yaml` 到本地，新增或更新的知识内容通过 `aitest pack` 随包附带 `kb_delta/`，由 `aitest poll` 在试跑门禁通过后单点合入（本地 AI 不直接写共享目录）。缺少的信息向用户要，不默认任何东西已经存在。
+*   **自建核心技能（3 个）**：
+    *   **`ai-tester`（统筹）**：判断输入是网址加一句话还是需求文档，缺参主动向用户要，然后按序调度以下开源与自建技能及 `aitest` 命令（严禁引入 Playwright 内置 `planner`/`healer` 代理）。
+    *   **`case-design`（用例设计）**：按增删改查、边界值、正交组合（调用 `pict-test-designer` + 本地 PICT）、状态联动四类方法拆分测试点，直接写成唯一真源 YAML。
+    *   **`knowledge`（文件型知识库）**：读写本地 `kb/<项目>/`（`glossary/*.md`、`components/*.md`、`snippets/*.ts`），通过 `aitest kb-search` 检索专有名词与组件配方。配置了共享文件夹时，探索前调用 `aitest sync` 只读拉取 `meta/kb/<项目>/` 与 `meta/nodes.yaml`，新沉淀内容随 `aitest pack` 的 `kb_delta/` 由 `aitest poll` 单点合入（本地 AI 不直接写共享目录）。
+*   **直接引入的开源技能（6 个，均为 MIT 协议）**：
+    *   **`agentic-browser-testing`**（`petrkindlmann/qa-skills`）：Playwright MCP 目标驱动探索与稳定路径毕业转为确定性脚本。
+    *   **`playwright-automation`**（`petrkindlmann/qa-skills`）：TypeScript `@playwright/test` 编码规范、角色定位器与自动等待纪律（在 `ai-tester` 中断言统一经 `assertStep` 与 `test.step`）。
+    *   **`api-testing`**（`petrkindlmann/qa-skills`）：Playwright `APIRequestContext` 接口与契约测试。
+    *   **`selector-drift-recovery`**（`petrkindlmann/qa-skills`）：UI 改版后定位器恢复（在 `ai-tester` 中仅限修改 `kind: action` 定位器，严禁触及 `kind: assert` 与 `approvals/`）。
+    *   **`ai-bug-triage`**（`petrkindlmann/qa-skills`）：失败指纹去重与分级定级（配合 `ai-tester` 只报告、不改断言）。
+    *   **`pict-test-designer`**（`omkamal/pypict-claude-skill`）：PICT 正交组合与约束建模。
 
-#### `aitest` 命令（Node.js，AI 和定时任务都能调用）
+#### `aitest` 命令（Node.js 26.15.0 LTS，AI 和定时任务都能调用）
 
 | 子命令 | 作用 | 主要输出 | 失败时退出码 |
 | :-- | :-- | :-- | :-- |
 | `aitest sync` | 配置共享文件夹时，只读拉取 `meta/kb/` 与 `meta/nodes.yaml` 到本地缓存 | 本地 `kb/` 与 `nodes.yaml` 副本 | 1 |
+| `aitest kb-search <project> <query>` | 用 `minisearch` + Node 26 `Intl.Segmenter`（叠加专有名词词表优先匹配）检索本地知识库 | 匹配词条/组件/片段 JSON 列表 | 1 |
 | `aitest check` | 校验 YAML 与 `.spec.ts` 结构约束（细则见下文数据模型）、断言哈希与确认记录 | 终端报告 | 1 |
 | `aitest approve <project>/<case_id>` | 由人在交互式终端（TTY）执行：展示 `expected` 与 `kind: assert` 代码块差异，键入确认后写入确认记录（非交互调用直接拒绝） | `approvals/<项目>/<用例ID>.json` | 1 |
 | `aitest run` | 执行用例，归类失败，生成三份产物与运行摘要 `summary.json`（未确认用例逐条标"预期未确认"） | `out/<run_id>/` | 有疑似缺陷时为 2，其余失败为 1 |
@@ -234,7 +241,7 @@ expected:
     1.  **高频定时任务（如每 5 分钟）跑 `aitest poll`**：先接收新包（本地 `.tmp` 改名为 `<提交人>_<时间戳>.zip`，移入 `processing/`，处理完移入 `done/`，回执写到 `results/packages/<包名>/receipt.json`，`run_type: package`）；再处理队列文件 `queue/<时间戳>_<随机串>.json`（同样先 `.tmp` 后原子改名，字段 `{project: <项目>|"all", case_ids: [...] | "all", trigger: "scheduled"|"manual", requested_at}`，处理完移入 `done/`，结果写到 `results/runs/<run_id>/`）。无任务即立刻退出。
     2.  **低频定时任务（如每日夜间）跑 `aitest poll --full`**：执行全部项目中 `status: active` 的自动化用例（`run_type: full, trigger: scheduled`），结果写入 `results/runs/<run_id>/`，完成后自动调用 `aitest graph` 刷新 `graph.json`。只有 `project: "all" && case_ids: "all" && trigger: "scheduled"` 才记为 `run_type: full`；由 `aitest serve` 手动触发的任意重跑（含单项目全量或全库手动重跑）一律记为 `run_type: rerun, trigger: manual`，不覆盖定时全库指标也不冲刷 30 次保留窗口。
 *   **执行端用例库、片段隔离与人工治理分离**：接收的用例按物理目录 `library/<项目>/<用例ID>/` 存放（节点归属由 YAML `node` 字段索引）；该用例的步骤片段私有存放在同一目录下的 `snippets/`，通过 `#snippets/<name>` 按导入文件解析，不互相覆盖。机器维护的 `library/<项目>/_meta.json` 仅由 `aitest poll` 单方写入（记录 `co_owners` 及同步后的有效 `owner`/`status`）；人工治理（用例归档 `status: archived`、负责人移交 `owner`）统一写在共享目录 `meta/governance/<项目>.yaml`（人工编辑，改动保留 `.bak` 与语法回退，由 `aitest poll` 校验变更记录中的白名单确认人后只读生效），消除并发写冲突。
-*   **知识库团队共享（单点合入）**：共享文件夹 `meta/kb/<项目>/` 为团队知识库权威副本（`glossary.yaml`、`components.yaml`、`snippets/` 写入前均保留 `.bak` 备份，YAML 遇语法错误告警并回退 `.bak`）。本地探索前由 `aitest sync` 只读拉取副本；新沉淀或修复后的内容通过 `aitest pack` 的 `kb_delta/` 原子投递，**合入门禁**：仅当包内至少有 1 条自动化用例通过白名单校验与试跑门禁后，由 `aitest poll` 持 `poll.lock` 单点合入（`glossary.yaml`/`components.yaml` 按词条 key 新增或以最新通过试跑的版本覆盖；`snippets/` 允许更新同名片段并留 `.bak`，因已入库用例均使用各自目录内的私有 `snippets/` 快照，不受影响）。整包拒收或试跑全败时不合入 `kb_delta/`。
+*   **知识库团队共享（单点合入，严禁共享盘放 SQLite）**：共享文件夹 `meta/kb/<项目>/` 为团队知识库权威副本（`glossary/*.md`、`components/*.md`、`snippets/*.ts` 均以纯文本保存，写入前保留 `.bak` 备份并采用 `.tmp` 原子改名；Frontmatter 解析出错告警并回退 `.bak`；严禁把 SQLite 文件放入共享盘，以免 SMB 锁导致数据库损坏）。本地探索前由 `aitest sync` 只读拉取副本，本地由 `minisearch` + `Intl.Segmenter` 毫秒级全内存建索引检索；新沉淀或修复后的内容通过 `aitest pack` 的 `kb_delta/` 原子投递，**合入门禁**：仅当包内至少有 1 条自动化用例通过白名单校验与试跑门禁后，由 `aitest poll` 持 `poll.lock` 单点合入（按文件 ID/路径新增或以最新通过试跑的版本覆盖，保留 `.bak`；因已入库用例均使用各自目录内的私有 `snippets/` 快照，不受影响）。整包拒收或试跑全败时不合入 `kb_delta/`。
 *   **入库判定与试跑门禁**：收到包后对每条自动化用例依次执行：
     1.  **版本与确认校验**：检查 Playwright 主次版本、断言哈希和确认人白名单，不通过即拒收。
     2.  **ID 冲突与归档检查**：库里已有同 ID 用例时，校验 `manifest.submitter` 是否为当前有效 `owner`（已移交以 `_meta.json` 为准，否则取原 YAML `owner`）或 `co_owners`；无权限则拒收并记 `id_conflict`（任何 `co_owners` 覆盖时均保留原 `owner` 不被来包 YAML 篡改，负责人移交统一经 `meta/governance/<项目>.yaml` 生效）；若该 ID 当前为 `archived`，需先在 `meta/governance/` 解除归档，否则拒收记 `archived`。
@@ -263,13 +270,13 @@ expected:
 ### 查看页面与 DSH 插件
 
 *   **`aitest serve`**：用 Node 内置的 `http` 模块加静态资源实现，监听地址与端口由配置 `serve.host`（默认 `127.0.0.1`，服务器部署改 `0.0.0.0`）和 `serve.port` 控制。页面是只读展示加重跑请求入口，首屏按 CUJ 3 展示质量指标（执行端首屏默认只统计 `run_type: full` 全库回放，局部重跑单独展示），趋势数据来自 `results/runs/`（本地来自 `out/`）。点"重跑"在服务器端向 `queue/` 投放重跑请求，由 `aitest poll` 串行执行；在本地直接调用本机 `aitest run`。本地和服务器运行同一份代码。
-*   **DSH 插件**：锁定 DSH 的确切版本，版本对不上就拒绝加载。插件只做三件事：把技能包注册进 DSH、把 `aitest serve` 的页面嵌进 DSH 的 Web UI、提供蜂巢模式。用例数据、结果、运行状态都不存在 DSH 里。插件不是任何目标或用户旅程的前提：DSH 不兼容或插件失效时，暂时停用插件，用技能包完成所有目标（作者已确认可以接受）。
+*   **DSH 插件**：锁定 DSH 的确切版本（对齐 DSH `pnpm@11.28.5` 与 Node `>=26.13.1` 引擎要求），版本对不上就拒绝加载。插件只做三件事：通过 `ctx.skills` 注册平铺 `skills/` 目录（由 `@deepseek-ai/dsh-client-ui-skill` 自动暴露为 `/` 模糊发现与 `/name` 调用）、把 `aitest serve` 的页面嵌进 DSH 的 Web UI、提供蜂巢模式。用例数据、结果、运行状态都不存在 DSH 里。插件不是任何目标或用户旅程的前提：DSH 不兼容或插件失效时，暂时停用插件，用技能包完成所有目标（作者已确认可以接受）。
 
 ### 离线发行包
 
 内网无法安装任何依赖，所以最终交付的是一个解压就能运行的发行包。开发调试阶段允许联网 `npm install`，但发行包的构建脚本从第一天起就要维护，避免最后才发现打不进去。
 
-*   **包含的内容**：便携版 Node.js 运行时；已经安装好的 `node_modules`（`@playwright/test`、exceljs、yaml 解析库、`onnxruntime-node`）；Chromium 浏览器二进制，放在包内的 `browsers/` 目录，由 `aitest` 在启动时设置 `PLAYWRIGHT_BROWSERS_PATH` 指向它；验证码模型文件；技能说明、`aitest`。PICT 只在本地设计用例时使用，执行端的发行包里不放。
+*   **包含的内容**：便携版 Node.js `26.15.0` LTS 运行时；`tsdown` 打包后的核心产物与运行时 `node_modules`（`@playwright/test`、`exceljs`、`yaml`、`minisearch`、`onnxruntime-node`、`adm-zip`、`ajv`）；Chromium 浏览器二进制，放在包内的 `browsers/` 目录，由 `aitest` 在启动时设置 `PLAYWRIGHT_BROWSERS_PATH` 指向它；验证码模型文件；技能说明、`aitest`。PICT 只在本地设计用例时使用，执行端的发行包里不放。
 *   **本期平台**：只出 Windows x64 和 Linux x64（Debian、Ubuntu）两个包，浏览器都用 Playwright 自带的 Chromium，验证码都用 onnxruntime 的官方版本。麒麟、统信、ARM、龙芯放到后续阶段（见 Q1）。
 *   **系统浏览器（备用）**：配置文件可以写一个浏览器路径，`aitest` 启动时通过 Playwright 的 `executablePath` 使用它。本期只作为备用手段，不作为默认方案。
 *   **系统共享库**：Playwright 自带的 Chromium 在 Linux 上依赖 libnss3、libgbm 等系统库，内网没法补装。`aitest doctor` 用 `ldd` 列出缺少的库；缺库的机器，在交付前就要确认清楚。
@@ -389,7 +396,7 @@ expected:
 
 *   **Pros**：多项目组条目达到数千条后，在线检索和并发编辑更方便。
 *   **Cons**：多出一份运维；和步骤片段代码的版本对不上。
-*   **Reason for Rejection**：Rejected by author：10 人规模下词条只有几十到几百条，改用本地与共享目录文件（`meta/kb/`）即可，无需单独运维数据库，且步骤片段代码能随用例包一致打包。
+*   **Reason for Rejection**：Rejected by author：改用 Markdown（YAML Frontmatter）+ 代码片段作为文件型知识库真源，配合 `minisearch` + Node 26 内置 `Intl.Segmenter` 全内存中文检索，零额外数据库运维且彻底规避 SQLite 在 SMB 共享盘上的锁损坏风险；仅在未来达数万条时再考虑本地临时目录 `node:sqlite` FTS5 衍生缓存。
 
 #### Alternative M：自研报告和 trace 查看器，或者本地和云端各维护一套可写的 UI
 
@@ -441,20 +448,27 @@ expected:
 ai-tester/
 ├── package.json
 ├── tsconfig.json
-├── eslint.config.mjs
+├── .oxlintrc.json
+├── tsdown.config.ts
 ├── aitest.config.example.yaml
 ├── accounts.example.yaml
 ├── skills/
+│   ├── THIRD_PARTY_LICENSES.md
 │   ├── ai-tester/SKILL.md
 │   ├── case-design/SKILL.md
-│   ├── explore-and-record/SKILL.md
-│   ├── triage/SKILL.md
-│   └── knowledge/SKILL.md
+│   ├── knowledge/SKILL.md
+│   ├── agentic-browser-testing/SKILL.md     # MIT (petrkindlmann/qa-skills)
+│   ├── playwright-automation/SKILL.md       # MIT (petrkindlmann/qa-skills)
+│   ├── api-testing/SKILL.md                 # MIT (petrkindlmann/qa-skills)
+│   ├── selector-drift-recovery/SKILL.md     # MIT (petrkindlmann/qa-skills)
+│   ├── ai-bug-triage/SKILL.md               # MIT (petrkindlmann/qa-skills)
+│   └── pict-test-designer/SKILL.md          # MIT (omkamal/pypict-claude-skill)
 ├── src/
 │   ├── cli/
 │   │   ├── index.ts
 │   │   ├── commands/
 │   │   │   ├── sync.ts
+│   │   │   ├── kb-search.ts
 │   │   │   ├── check.ts
 │   │   │   ├── approve.ts
 │   │   │   ├── run.ts
@@ -478,6 +492,7 @@ ai-tester/
 │   │   ├── library.ts
 │   │   ├── queue.ts
 │   │   ├── kb-sync.ts
+│   │   ├── kb-search.ts
 │   │   ├── graph-builder.ts
 │   │   ├── overrides.ts
 │   │   └── ai-diagnose.ts
@@ -568,32 +583,32 @@ ai:
 
 ### Target Files to Create/Modify
 
-#### 1. `package.json`、`tsconfig.json`、`eslint.config.mjs`（Create）
+#### 1. `package.json`、`tsconfig.json`、`.oxlintrc.json`、`tsdown.config.ts`（Create）
 
-*   **Type / Scope**：工程构建与依赖锁配置（TypeScript / Node.js 20+）。
-*   **Proposed Changes**：声明 `bin.aitest -> dist/cli/index.js`；精确锁定 `@playwright/test`、`exceljs`、`yaml`、`onnxruntime-node`、`adm-zip`、`ajv`、TypeScript 编译器（用于浅层 AST 校验 `checker.ts`）；配置 `build`、`lint`、`test`、`bundle` 脚本。
+*   **Type / Scope**：工程构建与依赖锁配置（TypeScript / Node.js `26.15.0` LTS、`pnpm@11.28.5`）。
+*   **Proposed Changes**：声明 `engines.node: ">=26.13.1"` 与 `bin.aitest -> dist/cli/index.js`；精确锁定 `@playwright/test`（`1.65.2`）、`exceljs`、`yaml`、`minisearch`（`7.2.0`）、`onnxruntime-node`（`1.31.1`）、`adm-zip`、`ajv`、`typescript`（用于 `tsc --noEmit` 与浅层 AST 校验 `checker.ts`）；dev 依赖锁定 `oxlint`（`1.97.0`）与 `tsdown`（`0.23.9`）；开发期可用 Node 26 原生 Type Stripping 直接运行 `.ts`（仅用可擦除语法），打包期由 `tsdown` 捆绑核心输出；单测用 Node 内置 `node:test`。
 
 #### 2. `aitest.config.example.yaml`、`accounts.example.yaml`（Create）
 
 *   **Type / Scope**：配置示例。
 *   **Proposed Changes**：给出上述完整配置字段与按 `(slice, project, role)` 分段的 `accounts.yaml` 示例，供新用户直接复制修改。
 
-#### 3. `skills/ai-tester/SKILL.md`、`skills/case-design/SKILL.md`、`skills/explore-and-record/SKILL.md`、`skills/triage/SKILL.md`、`skills/knowledge/SKILL.md`（Create）
+#### 3. `skills/`（3 个自建技能 + 6 个 MIT 开源技能 + `THIRD_PARTY_LICENSES.md`）（Create）
 
-*   **Type / Scope**：AI 技能说明文档（面向任意 AI IDE 与 DSH）。
+*   **Type / Scope**：AI 技能说明文档（平铺 `<kebab-case>/SKILL.md`，兼容 DSH `/` 模糊发现与任意 AI IDE）。
 *   **Proposed Changes**：
-    *   `ai-tester/SKILL.md`：统筹入口，识别"网址+一句话"或需求文档；缺网址/账号时主动向用户询问并写入配置；有 `shared_dir` 时先调 `aitest sync`；按 `case-design` → `explore-and-record` → `aitest check` → `aitest run` → `triage` 串联；包含 AI IDE 探索轮次/时长软约束说明。
-    *   `case-design/SKILL.md`：按 CRUD、边界值、正交组合（调用本地 PICT 生成并记录 `pict.model`/`seed`）、状态联动输出符合 schema 的 `cases/<项目>/<用例ID>.yaml`。
-    *   `explore-and-record/SKILL.md`：通过 Playwright MCP 探索并生成使用 `test.step`、`assertStep`、`#snippets/<name>` 与相对路径的 `.spec.ts`；修复失效用例时仅允许修改 `kind: action` 步骤，严禁触及 `kind: assert` 与 `approvals/`；同时生成 `test.afterEach` 清理步骤。
-    *   `triage/SKILL.md`：读取 `report.md`、`bugs.md` 解释失败原因与建议严重程度，只给建议不改断言。
-    *   `knowledge/SKILL.md`：读写本地 `kb/<项目>/`（`glossary.yaml`、`components.yaml`、`snippets/`），禁止 AI 直接写共享目录 `meta/kb/`。
+    *   自建 `ai-tester/SKILL.md`：统筹入口，识别"网址+一句话"或需求文档；缺网址/账号时主动向用户询问并写入配置；有 `shared_dir` 时先调 `aitest sync`；串联其余技能与 `aitest check` / `run`；包含 AI IDE 探索轮次/时长软约束说明。
+    *   自建 `case-design/SKILL.md`：按 CRUD、边界值、正交组合（调用 `pict-test-designer` + 本地 PICT 并记录 `pict.model`/`seed`）、状态联动输出 `cases/<项目>/<用例ID>.yaml`。
+    *   自建 `knowledge/SKILL.md`：读写本地 `kb/<项目>/`（`glossary/*.md`、`components/*.md`、`snippets/*.ts`），调用 `aitest kb-search` 检索并沉淀，禁止直接写共享目录 `meta/kb/`。
+    *   开源引入（保留原 `LICENSE` 与 `references/`）：`agentic-browser-testing`、`playwright-automation`、`api-testing`、`selector-drift-recovery`、`ai-bug-triage`（均源自 `petrkindlmann/qa-skills`，MIT），以及 `pict-test-designer`（源自 `omkamal/pypict-claude-skill`，MIT）。
 
-#### 4. `src/cli/index.ts` 及 `src/cli/commands/*.ts`（9 个子命令文件）（Create）
+#### 4. `src/cli/index.ts` 及 `src/cli/commands/*.ts`（10 个子命令文件）（Create）
 
-*   **Type / Scope**：CLI 入口与各子命令适配层（`sync`、`check`、`approve`、`run`、`pack`、`poll`、`graph`、`serve`、`doctor`）。
+*   **Type / Scope**：CLI 入口与各子命令适配层（`sync`、`kb-search`、`check`、`approve`、`run`、`pack`、`poll`、`graph`、`serve`、`doctor`）。
 *   **Proposed Changes**：
     *   `index.ts`：解析子命令、加载 `--config`（默认 `./aitest.config.yaml`）、统一退出码（0 成功、1 错误、2 `run` 存在疑似缺陷）。
     *   `sync.ts`：配置 `shared_dir` 时只读拷贝 `meta/kb/` 与 `meta/nodes.yaml` 到本地；未配置时提示纯本地模式并正常退出 0。
+    *   `kb-search.ts`：调用 `core/kb-search.ts` 在本地知识库执行离线中文检索，返回匹配文件路径与摘要 JSON。
     *   `check.ts`：调用 `core/checker.ts` 与 `core/hash.ts` 检查单个或全部用例，打印结构化违规明细。
     *   `approve.ts`：检查 `process.stdin.isTTY && process.stdout.isTTY`（非交互直接退出 1），展示 `expected` 与 `kind: assert` 块 diff，要求键入 `yes` 后以 `os.userInfo().username` 写入 `approvals/<项目>/<用例ID>.json`。
     *   `run.ts`：支持运行本地目录或单个 `<包>.zip`；按 `(project, account_role)` 分批调用 Playwright Test，注入 `PLAYWRIGHT_BROWSERS_PATH`、模块解析钩子与 `baseURL`，产出三份产物与 `summary.json`。
@@ -640,13 +655,14 @@ ai:
     *   `excel.ts`：用 `exceljs` 单向生成只读 `cases_<run_id>.xlsx`（`Cases` + `Meta` 双表）。
     *   `packager.ts`：递归扫描 `.spec.ts` 与其依赖的 `#snippets/` 生成自包含 zip（`.tmp` 原子改名），支持打包 `kb_delta/` 以及全库坏用例按 `broken/<项目>/<负责人>/<用例ID>.zip` 独立导出。
 
-#### 10. `src/core/library.ts`、`src/core/queue.ts`、`src/core/kb-sync.ts`、`src/core/graph-builder.ts`、`src/core/ai-diagnose.ts`（Create）
+#### 10. `src/core/library.ts`、`src/core/queue.ts`、`src/core/kb-sync.ts`、`src/core/kb-search.ts`、`src/core/graph-builder.ts`、`src/core/ai-diagnose.ts`（Create）
 
 *   **Type / Scope**：执行端入库/治理、队列锁、知识库单点合入、业务图与可选 AI 诊断。
 *   **Proposed Changes**：
     *   `library.ts`：实现 4 步入库（版本与确认人白名单 → 同步 `meta/governance/<项目>.yaml` 后以 `manifest.submitter` 校验当前有效 `owner`/`co_owners` 与 `archived` 状态 → 与同 `(project, node)` 下其他 `case_id` 活跃用例内容去重 → `processing/` 试跑门禁，通过/疑似缺陷/环境问题落盘 `library/<项目>/<用例ID>/` 记 `executed`，页面已变需重录拒入库记 `rejected_broken`）；单方维护 `_meta.json` 与两层 `receipt.json`。
     *   `queue.ts`：管理 `poll.lock`（写 PID 与时间，同机 `process.kill(pid, 0)` 存活检查 + 2 倍超时清理）、`processing/` 崩溃恢复（计数超 2 次记 `interrupted`）、以及 `queue/<时间戳>_<随机串>.json` 原子读写。
-    *   `kb-sync.ts`：在包内至少 1 条用例通过校验与试跑门禁后，单点合入 `kb_delta/` 到 `meta/kb/<项目>/`（写前留 `.bak`）。
+    *   `kb-sync.ts`：在包内至少 1 条用例通过校验与试跑门禁后，单点原子合入 `kb_delta/` 到 `meta/kb/<项目>/`（写前留 `.bak`）。
+    *   `kb-search.ts`：解析 `kb/<项目>/` 下的 `glossary/*.md`、`components/*.md` 与 `snippets/*.ts`，用 `minisearch` + Node 26 `Intl.Segmenter('zh-CN', { granularity: 'word' })` 构建全内存索引；在 `tokenize` 中先做内部专有名词词表优先匹配避免切碎术语。
     *   `graph-builder.ts`：按 `<project>.*` 优先、`shared.*` 回退的归一化路由模板匹配跳转记录，归并活跃用例最近通过及本次 `full` 摘要生成活跃边与关联用例集，推导节点覆盖率（分母仅限已注册节点）与边状态，输出 `graph.json`。
     *   `ai-diagnose.ts`：`ai.enabled: true` 时对归为"页面已变需重录"的用例按页面节点合并诊断，严格受 `max_cases_per_run` 与 `max_tokens_per_run` 限制；候选补丁经 `checker.ts` 预过滤（确保不触及 `kind: assert` 与断言哈希）后随独立 `<用例ID>.zip` 写出。
 
@@ -681,14 +697,14 @@ ai:
 
 #### 15. `tests/unit/*.test.ts` 与 `tests/integration/*.test.ts`（Create）
 
-*   **Type / Scope**：单元测试与端到端集成测试（Vitest 或 Node 内置 `node:test`）。
+*   **Type / Scope**：单元测试与端到端集成测试（Node 26 内置 `node:test` + `node:assert/strict`）。
 *   **Proposed Changes**：覆盖 `checker` 全部违规与合法边界（含接口 `const response`、多 `expected`、UI 定位器来源）、断言/去重哈希稳定性、6 级失败归类（含 `afterEach` 不覆盖主体缺陷与 `count() === 0` 事后诊断）、4 步入库与试跑门禁、`overrides` 跨周期失效与累计保留、业务图活跃边关联与空集处理、`poll.lock` 崩溃恢复与 `--full` 降级入队、同批次 `#snippets/` 隔离与 `serve` API。
 
 ### Verification Plan
 
-*   **Compilation/Build**：`npm run build`（TypeScript 零错误编译）与 `node scripts/build-bundle.mjs --platform win32-x64|linux-x64`（产出离线解压即用包）。
-*   **Unit Tests**：`npm test` 全部通过，覆盖 `src/core/` 全部状态机、校验器与归类规则（核心模块分支覆盖率 ≥ 85%）。
-*   **Static Analysis & Linting**：`npm run lint`（ESLint + `tsc --noEmit`）零告警零错误。
+*   **Compilation/Build**：`pnpm run build`（`tsdown` 打包 + `tsc --noEmit` 零错误）与 `node scripts/build-bundle.mjs --platform win32-x64|linux-x64`（产出离线解压即用包）。
+*   **Unit Tests**：`pnpm test`（`node --test`）全部通过，覆盖 `src/core/` 全部状态机、校验器与归类规则（核心模块分支覆盖率 ≥ 85%）。
+*   **Static Analysis & Linting**：`pnpm run lint`（`oxlint` + `tsc --noEmit`）零告警零错误。
 *   **Integration & Offline Doctor Tests**：
     *   运行 `tests/integration/` 完整模拟本地 `run` → `approve` → `pack` → `poll`（收包试跑 + `kb_delta` 合入 + `queue` 重跑 + `--full` 刷新图）→ `serve` 指标查询闭环。
     *   在断网的 Windows x64 与 Linux x64 实机上解压发行包运行 `aitest doctor`，验证 Node、Chromium、ONNX 模型加载、内置页执行及同批次 `#snippets/` 隔离测试全部通过。
