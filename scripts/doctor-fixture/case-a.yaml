@@ -1,0 +1,22 @@
+schema_version: 1
+id: doctor-case-a
+title: Doctor snippet isolation case A
+project: doctor
+node: doctor.sample
+method: crud
+automation: auto
+requirement: DOCTOR-01
+owner: doctor
+priority: P0
+preconditions: []
+steps:
+  - no: S1
+    kind: action
+    text: Open sample page and apply helper A marker
+  - no: S2
+    kind: assert
+    text: Output displays doctor-marker-A
+expected:
+  - step: S2
+    matcher: toHaveText
+    value: doctor-marker-A

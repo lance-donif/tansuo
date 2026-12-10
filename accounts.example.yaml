@@ -1,0 +1,10 @@
+schema_version: 1
+slices:
+  default:
+    - { name: dev_zhangsan_1, project: crm, role: normal, user: test01, password: xxx }
+    - { name: dev_zhangsan_admin, project: crm, role: admin, user: admin01, password: xxx }
+    - { name: dev_zhangsan_shared, project: shared, role: normal, user: shared01, password: xxx }
+  intranet_runner:
+    - { name: runner_1, project: crm, role: normal, user: runner_test01, password: xxx }
+    - { name: runner_2, project: crm, role: normal, user: runner_test02, password: xxx }
+    - { name: runner_shared, project: shared, role: normal, user: runner_shared01, password: xxx }

@@ -1,0 +1,17 @@
+{
+  "name": "dsh-ai-tester",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSH thin plugin adapter source for AI Tester (bundled via root ai-tester package)",
+  "type": "module",
+  "main": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./hive": "./hive.ts"
+  },
+  "engines": {
+    "node": "^24.15.0 || >=26.13.1",
+    "pnpm": "11.28.5",
+    "dsh": ">=0.1.0-0 <1.0.0"
+  }
+}

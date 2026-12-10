@@ -1,0 +1,24 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+bundles/
+*.tsbuildinfo
+
+# Test & runtime outputs
+out/
+playwright-report/
+test-results/
+*.tmp
+*.tmp.*
+*.log
+
+# Local machine configs (keep *.example.yaml)
+aitest.config.yaml
+accounts.yaml
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Local DSH checkout for plugin debugging
+.dsh-repo/

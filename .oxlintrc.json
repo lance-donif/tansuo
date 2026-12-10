@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "node"],
+  "env": {
+    "node": true,
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "skills/**",
+    "scripts/doctor-fixture/**"
+  ],
+  "rules": {
+    "no-unused-vars": "error",
+    "eqeqeq": "error"
+  }
+}

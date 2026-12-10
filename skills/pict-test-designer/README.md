@@ -5,6 +5,15 @@ A Claude skill for designing comprehensive test cases using PICT (Pairwise Indep
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Claude](https://img.shields.io/badge/Claude-Skill-blue.svg)](https://claude.ai)
 
+## Overview
+
+`pict-test-designer`（MIT 许可，上游源自 `omkamal/pypict-claude-skill`）用于基于 Microsoft PICT（Pairwise Independent Combinatorial Testing）方法设计两两正交组合测试用例：从需求或代码中提取参数、等价类/边界值取值与业务约束，生成 PICT 模型并整理测试矩阵与预期结果。本目录将技能说明文档与 Python 辅助脚本分离管理。
+
+## Subdirectories & Boundaries
+
+- [SKILL.md](./SKILL.md) — 技能主规范文档：定义参数识别、PICT 模型编写、结果格式化流程、常见模式与排障指南（纯 Markdown 规范，不直接执行组合求解）。
+- [scripts/README.md](./scripts/README.md) — 辅助脚本子目录契约与使用说明：记录 `pict_helper.py` 的 JSON 转模型、TSV 表格格式化与 JSON 解析接口及当前占位实现边界。
+
 ## 🎯 What is PICT?
 
 PICT (Pairwise Independent Combinatorial Testing) is a combinatorial testing tool developed by Microsoft. It generates test cases that efficiently cover all pairwise combinations of parameters while drastically reducing the total number of tests compared to exhaustive testing.

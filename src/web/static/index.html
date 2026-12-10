@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Tester · 自动化测试质量看板</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">AI Tester</span>
+        <div>
+          <h1>测试质量与执行看板</h1>
+          <p id="mode-subtitle" class="subtitle">只读质量证据 · 定时全库口径</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="主导航">
+        <button class="tab-btn active" data-tab="overview">质量看板</button>
+        <button class="tab-btn" data-tab="runs">运行记录</button>
+        <button class="tab-btn" data-tab="cases">用例库</button>
+        <button class="tab-btn" data-tab="graph">业务图</button>
+        <button class="tab-btn" data-tab="rerun">手工重跑</button>
+      </nav>
+      <div class="topbar-actions">
+        <button id="refresh-btn" class="btn btn-secondary" type="button">刷新数据</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="banner hidden" role="status"></div>
+
+    <!-- Tab 1: Overview (CUJ 3) -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="scope-note">
+        <strong>统计口径说明：</strong>首屏核心指标仅统计 <code>run_type: "full"</code> 且
+        <code>trigger: "scheduled"</code>、<code>run_status: "completed"</code> 的定时全库回放；
+        未确认用例与失败用例均保留在分母中；所有手动重跑（<code>rerun / manual</code>）在「手工重跑」页签单独展示。
+      </div>
+
+      <div class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-label">最近定时全库通过率</div>
+          <div id="kpi-pass-rate" class="kpi-value">--</div>
+          <div id="kpi-pass-denom" class="kpi-meta">分母：暂无完成的全库回放</div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-label">活跃自动化用例规模</div>
+          <div id="kpi-case-count" class="kpi-value">--</div>
+          <div id="kpi-case-meta" class="kpi-meta">手工用例不计入自动化分母</div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-label">累计节省人工工时</div>
+          <div id="kpi-saved-hours" class="kpi-value">--</div>
+          <div id="kpi-saved-meta" class="kpi-meta">有效定时全库总条次 × 单条折算分钟</div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-label">去重缺陷周期</div>
+          <div id="kpi-defect-count" class="kpi-value">--</div>
+          <div id="kpi-defect-meta" class="kpi-meta">按 case_id + 断言哈希 + 连续失败周期去重</div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-label">已注册节点覆盖率</div>
+          <div id="kpi-node-coverage" class="kpi-value">--</div>
+          <div id="kpi-node-meta" class="kpi-meta">候选未注册节点不计入分母</div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>近 30 次定时全库趋势</h2>
+            <span class="muted">通过与四类失败归类</span>
+          </div>
+          <div id="trend-chart" class="chart-box"></div>
+          <div id="trend-legend" class="legend"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>用例分布 &amp; 缺陷人工定级</h2>
+            <span class="muted">设计方法 / 确认与误报 / 严重程度</span>
+          </div>
+          <div id="distribution-panel" class="split-panel"></div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>去重缺陷周期明细</h2>
+            <span class="muted">复制 cycle_start_run_id 用于 meta/overrides 改判</span>
+          </div>
+          <div id="defect-cycles-table" class="table-wrap"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>未注册候选页面节点</h2>
+            <span class="muted">需人工确认后写入 meta/nodes.yaml</span>
+          </div>
+          <div id="candidate-nodes-panel" class="table-wrap"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Tab 2: Runs & Drill-down -->
+    <section id="tab-runs" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>执行批次历史</h2>
+          <div class="filters">
+            <select id="runs-filter-type" aria-label="按运行类型筛选">
+              <option value="">全部 run_type</option>
+              <option value="full">full (全库)</option>
+              <option value="rerun">rerun (重跑)</option>
+              <option value="package">package (入库试跑)</option>
+            </select>
+          </div>
+        </div>
+        <div id="runs-table" class="table-wrap"></div>
+      </div>
+
+      <div id="run-detail-card" class="card hidden">
+        <div class="card-header">
+          <h2 id="run-detail-title">运行详情</h2>
+          <div id="run-detail-links" class="inline-actions"></div>
+        </div>
+        <div id="run-detail-cases" class="table-wrap"></div>
+        <div id="run-detail-docs" class="docs-grid"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Cases Catalog -->
+    <section id="tab-cases" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>用例库总览</h2>
+          <div class="filters">
+            <select id="cases-filter-project" aria-label="按项目筛选">
+              <option value="">全部项目</option>
+            </select>
+            <select id="cases-filter-method" aria-label="按设计方法筛选">
+              <option value="">全部方法</option>
+              <option value="crud">crud</option>
+              <option value="boundary">boundary</option>
+              <option value="pairwise">pairwise</option>
+              <option value="state">state</option>
+            </select>
+            <select id="cases-filter-status" aria-label="按生命周期筛选">
+              <option value="">全部状态</option>
+              <option value="active">active</option>
+              <option value="archived">archived</option>
+            </select>
+          </div>
+        </div>
+        <div id="cases-table" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Business Graph -->
+    <section id="tab-graph" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>业务页面拓扑图与节点覆盖</h2>
+          <div class="filters">
+            <select id="graph-filter-project" aria-label="按项目过滤图节点">
+              <option value="">全部项目</option>
+            </select>
+          </div>
+        </div>
+        <div id="graph-summary" class="kpi-inline"></div>
+        <div id="graph-svg-wrap" class="graph-canvas"></div>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>页面节点列表</h2>
+          </div>
+          <div id="graph-nodes-table" class="table-wrap"></div>
+        </article>
+        <article class="card">
+          <div class="card-header">
+            <h2>页面跳转边</h2>
+          </div>
+          <div id="graph-edges-table" class="table-wrap"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Tab 5: Manual Rerun (Isolated) -->
+    <section id="tab-rerun" class="tab-panel">
+      <div class="scope-note">
+        <strong>隔离声明：</strong>手工重跑不调用任何大模型，结果统一标记为
+        <code>run_type: "rerun", trigger: "manual"</code>，仅在此页签单独展示，不计入首屏定时全库指标与 30 次保留窗口。
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>触发无 AI 手工重跑</h2>
+          </div>
+          <form id="rerun-form" class="form-stack">
+            <label>
+              <span>目标项目（project 或 all）</span>
+              <input id="rerun-project" type="text" value="all" required placeholder="例如 crm 或 all" />
+            </label>
+            <label>
+              <span>用例 ID（填 all 或逗号分隔多个 case_id）</span>
+              <input id="rerun-cases" type="text" value="all" required placeholder="all 或 crm-order-001,crm-order-002" />
+            </label>
+            <label>
+              <span>发起人（可选）</span>
+              <input id="rerun-requester" type="text" placeholder="例如 zhangsan" />
+            </label>
+            <div>
+              <button id="rerun-submit-btn" class="btn btn-primary" type="submit">触发重跑</button>
+            </div>
+          </form>
+          <div id="rerun-feedback" class="feedback hidden"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>手工重跑记录（独立展示）</h2>
+          </div>
+          <div id="reruns-list-table" class="table-wrap"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

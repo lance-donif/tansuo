@@ -1,0 +1,4 @@
+# DSH profile bundle patch for AI Tester
+- insert:
+    - id: ai-tester
+      name: ai-tester

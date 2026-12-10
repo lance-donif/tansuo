@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI Tester Doctor Fixture</title>
+</head>
+<body>
+  <h1 id="page-title">AI Tester Doctor Fixture</h1>
+  <form id="fixture-form">
+    <label for="snippet-input">Marker:</label>
+    <input id="snippet-input" type="text" value="" />
+    <button id="apply-btn" type="button">Apply</button>
+  </form>
+  <div id="output" data-testid="output">idle</div>
+  <script>
+    document.getElementById("apply-btn").addEventListener("click", function () {
+      const input = document.getElementById("snippet-input");
+      const output = document.getElementById("output");
+      output.textContent = input.value;
+    });
+  </script>
+</body>
+</html>

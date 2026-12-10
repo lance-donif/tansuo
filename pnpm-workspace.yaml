@@ -1,0 +1,4 @@
+allowBuilds:
+  onnxruntime-node: true
+minimumReleaseAgeExclude:
+  - '@types/node@24.19.5'

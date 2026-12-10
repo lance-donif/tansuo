@@ -1,0 +1,30 @@
+schema_version: 1
+projects:
+  crm:
+    base_url: "http://127.0.0.1:8080"
+results_dir: "./out"                     # 执行端为 "<shared_dir>/results"
+shared_dir: ""                           # 空字符串表示纯本地模式
+library_dir: "./library"                 # 仅执行端使用
+kb_dir: "./kb"                           # 本地知识库目录
+accounts_file: "./accounts.yaml"
+account_pool_slice: "default"            # 本机使用的账号段名
+browser_executable_path: ""              # 可选，备用系统浏览器路径
+captcha_model_path: "./models/captcha.onnx"
+run_timeout_ms: 1800000                  # 单次确定性回放硬上限（30 分钟）
+retention_full_runs: 30                  # 定时全库 trace/截图保留次数
+approvers: []                            # 确认人用户名白名单（仅执行端生效）
+serve:
+  host: "127.0.0.1"                      # 服务器部署改为 "0.0.0.0"
+  port: 3780
+metrics:
+  minutes_per_case: 5                    # 单条用例折算人工分钟数
+dsh:
+  max_tokens_per_explore: 100000         # 仅 DSH 插件路径生效
+  max_duration_ms: 600000
+ai:
+  enabled: false                         # 执行端默认关闭
+  base_url: ""
+  api_key: ""
+  model: ""
+  max_cases_per_run: 10
+  max_tokens_per_run: 50000

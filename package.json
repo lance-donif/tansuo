@@ -1,0 +1,49 @@
+{
+  "name": "ai-tester",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Tester engineering scaffold and CLI",
+  "type": "module",
+  "main": "./dist/plugins/dsh-ai-tester/index.js",
+  "exports": {
+    ".": "./dist/plugins/dsh-ai-tester/index.js",
+    "./hive": "./dist/plugins/dsh-ai-tester/hive.js",
+    "./fixtures": "./dist/fixtures/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": "^24.15.0 || >=26.13.1",
+    "dsh": ">=0.1.0-0 <1.0.0"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "bin": {
+    "aitest": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && tsdown",
+    "lint": "oxlint && tsc --noEmit",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@playwright/mcp": "0.0.86",
+    "@playwright/test": "1.65.2",
+    "adm-zip": "^0.6.1",
+    "ajv": "^8.20.0",
+    "exceljs": "^4.4.0",
+    "minisearch": "7.2.0",
+    "onnxruntime-node": "1.31.1",
+    "typescript": "^6.0.3",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "oxlint": "1.97.0",
+    "tsdown": "0.23.9"
+  }
+}
