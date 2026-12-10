@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>用例步骤复用与多账号登录态环境池 · 动态流程图</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #131924;
+      --surface-soft: rgba(25, 33, 48, 0.55);
+      --border: #273244;
+      --card-border: #1e2736;
+      --fg: #eef2f8;
+      --muted: #93a1b8;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --secondary: #1e293b;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --ai: #38bdf8;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --surface-soft: rgba(241, 245, 249, 0.85);
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --secondary: #e2e8f0;
+      --success: #16a34a;
+      --warning: #d97706;
+      --ai: #0284c7;
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 36px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .header p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      padding: 14px 16px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.2;
+      padding: 7px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+      font-weight: 500;
+      transition: all 0.16s ease;
+    }
+
+    button:hover {
+      color: var(--fg);
+      border-color: var(--primary);
+    }
+
+    button.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    button.btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    button.btn-primary:hover {
+      opacity: 0.9;
+    }
+
+    .diagram-wrap {
+      width: 100%;
+      overflow-x: auto;
+      padding: 10px 0 6px;
+    }
+
+    svg#flow-svg {
+      width: 100%;
+      min-width: 780px;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+
+    @keyframes dashForward {
+      to { stroke-dashoffset: -24; }
+    }
+
+    .flow-edge {
+      stroke-dasharray: 6 6;
+      animation: dashForward 1.1s linear infinite;
+      transition: opacity 0.25s ease, stroke-width 0.25s ease;
+    }
+
+    .flow-paused .flow-edge,
+    .flow-paused .spin-dot,
+    .flow-paused .active-pulse {
+      animation-play-state: paused;
+    }
+
+    .node-group {
+      cursor: pointer;
+      transition: opacity 0.25s ease;
+    }
+
+    .node-rect {
+      transition: stroke 0.2s ease, stroke-width 0.2s ease;
+    }
+
+    @keyframes pulseRing {
+      0% { opacity: 0.78; stroke-width: 2; }
+      75% { opacity: 0; stroke-width: 8; }
+      100% { opacity: 0; stroke-width: 8; }
+    }
+
+    .active-pulse {
+      animation: pulseRing 1.5s ease-out infinite;
+    }
+
+    @keyframes orbitDot {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .spin-dot {
+      transform-box: view-box;
+      transform-origin: 506px 264px;
+      animation: orbitDot 1.6s linear infinite;
+    }
+
+    .inspector {
+      padding-top: 12px;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .insp-main {
+      min-width: 260px;
+      flex: 1;
+    }
+
+    .insp-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--secondary);
+      color: var(--fg);
+    }
+
+    .insp-title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--fg);
+    }
+
+    .insp-desc {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .insp-state {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--muted);
+      background: var(--surface-soft);
+      border: 1px solid var(--card-border);
+      padding: 5px 10px;
+      border-radius: 6px;
+    }
+
+    .legend-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .legend-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .legend-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .legend-card h3 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .legend-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>测试用例步骤复用 &amp; 多账号登录态环境变量池</h1>
+        <p>相同步骤合并为公共节点 · 登录态完整落盘快速切号 · 同页共享前缀传参 · AI 对话流式等待与两段断言（点击任意节点可聚焦查看）</p>
+      </div>
+      <div class="btn-group">
+        <button id="btn-theme" type="button">切换浅色</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <div class="btn-group">
+          <button type="button" data-mode="all" class="mode-btn active">全场景联动</button>
+          <button type="button" data-mode="auth" class="mode-btn">1. 多账号环境池 &amp; 切号验权</button>
+          <button type="button" data-mode="env" class="mode-btn">2. 同页刷新传 ID</button>
+          <button type="button" data-mode="ai" class="mode-btn">3. AI 思考与断言</button>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="btn-step">下一步</button>
+          <button type="button" id="btn-toggle" class="btn-primary">暂停动画</button>
+        </div>
+      </div>
+
+      <div id="diagram-wrap" class="diagram-wrap">
+        <svg id="flow-svg" viewBox="0 0 980 330" aria-label="测试用例回放与复用动态流程图">
+          <defs>
+            <marker id="arr-primary" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--primary)" />
+            </marker>
+            <marker id="arr-success" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--success)" />
+            </marker>
+            <marker id="arr-warning" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--warning)" />
+            </marker>
+            <marker id="arr-ai" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--ai)" />
+            </marker>
+          </defs>
+
+          <!-- Zone Guides -->
+          <rect x="494" y="24" width="474" height="90" rx="9" fill="var(--surface-soft)" stroke="var(--card-border)" stroke-width="1" />
+          <text x="506" y="108" font-size="12" font-weight="600" fill="var(--success)">场景1 · A 账号造数写变量 → 秒切 B 账号登录态验权（如 A 建书 B 能否看到）</text>
+
+          <rect x="494" y="124" width="474" height="92" rx="9" fill="var(--surface-soft)" stroke="var(--card-border)" stroke-width="1" />
+          <text x="506" y="140" font-size="12" font-weight="600" fill="var(--warning)">场景2 · 跳过前缀 1~3，页内刷新并读取 ENV.ID 编辑</text>
+
+          <rect x="328" y="226" width="640" height="94" rx="9" fill="var(--surface-soft)" stroke="var(--card-border)" stroke-width="1" />
+          <text x="340" y="242" font-size="12" font-weight="600" fill="var(--ai)">场景3 · AI 对话流式等待与“先判思考成功、再判内容”两段断言</text>
+
+          <!-- Edges -->
+          <g id="edges-layer">
+            <path id="e-l1-pool" data-scen="auth,env,ai" d="M 146 62 L 176 62" fill="none" stroke="var(--primary)" stroke-width="2" class="flow-edge" marker-end="url(#arr-primary)" />
+            <path id="e-pool-s2" data-scen="auth,env,ai" d="M 238 96 L 238 148" fill="none" stroke="var(--primary)" stroke-width="2.2" class="flow-edge" marker-end="url(#arr-primary)" />
+            <path id="e-s2-s3" data-scen="auth,env,ai" d="M 298 177 L 332 177" fill="none" stroke="var(--primary)" stroke-width="2" class="flow-edge" marker-end="url(#arr-primary)" />
+
+            <!-- Scenario 1 -->
+            <path id="e-pool-p1" data-scen="auth" d="M 412 60 L 504 60" fill="none" stroke="var(--success)" stroke-width="2" class="flow-edge" marker-end="url(#arr-success)" />
+            <path id="e-p1-p2" data-scen="auth" d="M 684 60 L 758 60" fill="none" stroke="var(--success)" stroke-width="2.2" class="flow-edge" marker-end="url(#arr-success)" />
+            <path id="e-pool-p2" data-scen="auth" d="M 314 30 L 314 11 L 858 11 L 858 31" fill="none" stroke="var(--success)" stroke-width="2" class="flow-edge" marker-end="url(#arr-success)" />
+
+            <!-- Scenario 2 -->
+            <path id="e-s3-e1" data-scen="env" d="M 476 177 L 504 177" fill="none" stroke="var(--warning)" stroke-width="2" class="flow-edge" marker-end="url(#arr-warning)" />
+            <path id="e-e1-e2" data-scen="env" d="M 684 177 L 758 177" fill="none" stroke="var(--warning)" stroke-width="2.2" class="flow-edge" marker-end="url(#arr-warning)" />
+
+            <!-- Scenario 3 -->
+            <path id="e-s3-c1" data-scen="ai" d="M 404 205 L 404 250" fill="none" stroke="var(--ai)" stroke-width="2" class="flow-edge" marker-end="url(#arr-ai)" />
+            <path id="e-c1-c2" data-scen="ai" d="M 462 280 L 490 280" fill="none" stroke="var(--ai)" stroke-width="2" class="flow-edge" marker-end="url(#arr-ai)" />
+            <path id="e-c2-c3" data-scen="ai" d="M 628 280 L 656 280" fill="none" stroke="var(--ai)" stroke-width="2" class="flow-edge" marker-end="url(#arr-ai)" />
+            <path id="e-c3-c4" data-scen="ai" d="M 792 280 L 820 280" fill="none" stroke="var(--ai)" stroke-width="2" class="flow-edge" marker-end="url(#arr-ai)" />
+          </g>
+
+          <!-- Particles layer (placed below label pills so pills stay crisp) -->
+          <g id="particles-layer" class="pointer-events-none"></g>
+
+          <!-- Edge Labels -->
+          <g class="pointer-events-none">
+            <rect x="498" y="2" width="200" height="18" rx="4" fill="var(--surface)" stroke="var(--card-border)" stroke-width="0.8" />
+            <text x="598" y="15" text-anchor="middle" font-size="12" font-weight="500" fill="var(--success)">快速切 AUTH_B · 免重新登录</text>
+
+            <rect x="418" y="39" width="80" height="18" rx="4" fill="var(--surface)" />
+            <text x="458" y="52" text-anchor="middle" font-size="12" fill="var(--success)">用 AUTH_A</text>
+
+            <rect x="688" y="65" width="66" height="18" rx="4" fill="var(--surface)" />
+            <text x="721" y="78" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">BOOK_ID</text>
+
+            <rect x="160" y="112" width="156" height="20" rx="4" fill="var(--surface)" stroke="var(--card-border)" stroke-width="0.8" />
+            <text x="238" y="126" text-anchor="middle" font-size="12" fill="var(--primary)">命中账号环境 · 跳过登录</text>
+
+            <rect x="690" y="154" width="62" height="18" rx="4" fill="var(--surface)" />
+            <text x="721" y="167" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">ENV.ID</text>
+
+            <rect x="690" y="185" width="62" height="18" rx="4" fill="var(--surface)" />
+            <text x="721" y="198" text-anchor="middle" font-size="12" fill="var(--warning)">页内刷新</text>
+          </g>
+
+          <!-- Nodes -->
+          <g id="nodes-layer">
+            <g class="node-group" data-id="L1" data-scen="auth,env,ai">
+              <rect class="node-ring" x="14" y="34" width="132" height="56" rx="8" fill="none" stroke="var(--primary)" opacity="0" />
+              <rect class="node-rect" x="14" y="34" width="132" height="56" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="80" y="56" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">S1 登录用例 (A/B)</text>
+              <text x="80" y="76" text-anchor="middle" font-size="12" fill="var(--muted)">仅首次或失效时跑</text>
+            </g>
+
+            <g class="node-group" data-id="POOL" data-scen="auth,env,ai">
+              <rect class="node-ring" x="178" y="30" width="234" height="66" rx="8" fill="none" stroke="var(--primary)" opacity="0" />
+              <rect class="node-rect" x="178" y="30" width="234" height="66" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="295" y="49" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">多账号登录态环境变量池</text>
+              <text x="295" y="66" text-anchor="middle" font-size="12" fill="var(--muted)">Cookie + Local/SessionStorage</text>
+              <rect id="pill-a" x="195" y="73" width="94" height="17" rx="4" fill="var(--secondary)" stroke="var(--border)" stroke-width="1" />
+              <text x="242" y="86" text-anchor="middle" font-size="12" font-family="ui-monospace, monospace" fill="var(--fg)">AUTH_A</text>
+              <rect id="pill-b" x="301" y="73" width="94" height="17" rx="4" fill="var(--secondary)" stroke="var(--border)" stroke-width="1" />
+              <text x="348" y="86" text-anchor="middle" font-size="12" font-family="ui-monospace, monospace" fill="var(--fg)">AUTH_B</text>
+            </g>
+
+            <g class="node-group" data-id="S2" data-scen="auth,env,ai">
+              <rect class="node-ring" x="178" y="150" width="120" height="54" rx="8" fill="none" stroke="var(--primary)" opacity="0" />
+              <rect class="node-rect" x="178" y="150" width="120" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="238" y="172" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">S2 打开首页</text>
+              <text x="238" y="191" text-anchor="middle" font-size="12" fill="var(--muted)">直接加载登录态</text>
+            </g>
+
+            <g class="node-group" data-id="S3" data-scen="auth,env,ai">
+              <rect class="node-ring" x="334" y="150" width="142" height="54" rx="8" fill="none" stroke="var(--primary)" opacity="0" />
+              <rect class="node-rect" x="334" y="150" width="142" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="405" y="172" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">S3 菜单 → 业务页</text>
+              <text x="405" y="191" text-anchor="middle" font-size="12" fill="var(--muted)">商品 / 书架 / 对话</text>
+            </g>
+
+            <g class="node-group" data-id="P1" data-scen="auth">
+              <rect class="node-ring" x="506" y="33" width="178" height="54" rx="8" fill="none" stroke="var(--success)" opacity="0" />
+              <rect class="node-rect" x="506" y="33" width="178" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="595" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">账号 A：新建书目</text>
+              <text x="595" y="74" text-anchor="middle" font-size="12" fill="var(--muted)">产出 BOOK_ID 存环境</text>
+            </g>
+
+            <g class="node-group" data-id="P2" data-scen="auth">
+              <rect class="node-ring" x="760" y="33" width="196" height="54" rx="8" fill="none" stroke="var(--success)" opacity="0" />
+              <rect class="node-rect" x="760" y="33" width="196" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="858" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">账号 B：查书权限校验</text>
+              <text x="858" y="74" text-anchor="middle" font-size="12" fill="var(--muted)">断言 B 能否看到该书</text>
+            </g>
+
+            <g class="node-group" data-id="E1" data-scen="env">
+              <rect class="node-ring" x="506" y="150" width="178" height="54" rx="8" fill="none" stroke="var(--warning)" opacity="0" />
+              <rect class="node-rect" x="506" y="150" width="178" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="595" y="171" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">用例1：新增商品</text>
+              <text x="595" y="190" text-anchor="middle" font-size="12" fill="var(--muted)">商品 ID 写入环境变量</text>
+            </g>
+
+            <g class="node-group" data-id="E2" data-scen="env">
+              <rect class="node-ring" x="760" y="150" width="196" height="54" rx="8" fill="none" stroke="var(--warning)" opacity="0" />
+              <rect class="node-rect" x="760" y="150" width="196" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="858" y="171" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">用例2：页内读 ID 编辑</text>
+              <text x="858" y="190" text-anchor="middle" font-size="12" fill="var(--muted)">跳过 1~3 · 刷新即操作</text>
+            </g>
+
+            <g class="node-group" data-id="C1" data-scen="ai">
+              <rect class="node-ring" x="340" y="252" width="122" height="54" rx="8" fill="none" stroke="var(--ai)" opacity="0" />
+              <rect class="node-rect" x="340" y="252" width="122" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="401" y="274" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">1. 发送提示词</text>
+              <text x="401" y="293" text-anchor="middle" font-size="12" fill="var(--muted)">触发 AI 流式输出</text>
+            </g>
+
+            <g class="node-group" data-id="C2" data-scen="ai">
+              <rect class="node-ring" x="492" y="252" width="136" height="54" rx="8" fill="none" stroke="var(--ai)" opacity="0" />
+              <rect class="node-rect" x="492" y="252" width="136" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <circle cx="506" cy="264" r="5" fill="none" stroke="var(--ai)" stroke-width="1.5" stroke-opacity="0.3" />
+              <circle class="spin-dot" cx="506" cy="259" r="2" fill="var(--ai)" />
+              <text x="564" y="274" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">2. 等待思考中</text>
+              <text x="560" y="293" text-anchor="middle" font-size="12" fill="var(--muted)">等思考完成标识</text>
+            </g>
+
+            <g class="node-group" data-id="C3" data-scen="ai">
+              <rect class="node-ring" x="658" y="252" width="134" height="54" rx="8" fill="none" stroke="var(--ai)" opacity="0" />
+              <rect class="node-rect" x="658" y="252" width="134" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="725" y="274" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">3. 断言思考成功</text>
+              <text x="725" y="293" text-anchor="middle" font-size="12" fill="var(--muted)">确认无异常中断</text>
+            </g>
+
+            <g class="node-group" data-id="C4" data-scen="ai">
+              <rect class="node-ring" x="822" y="252" width="134" height="54" rx="8" fill="none" stroke="var(--ai)" opacity="0" />
+              <rect class="node-rect" x="822" y="252" width="134" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="889" y="274" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--fg)">4. 断言内容</text>
+              <text x="889" y="293" text-anchor="middle" font-size="12" fill="var(--muted)">校验生成正文</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+
+      <div class="inspector">
+        <div class="insp-main">
+          <div class="insp-head">
+            <span id="insp-badge" class="badge">NODE</span>
+            <span id="insp-title" class="insp-title"></span>
+          </div>
+          <p id="insp-desc" class="insp-desc"></p>
+        </div>
+        <div id="insp-state" class="insp-state"></div>
+      </div>
+    </div>
+
+    <div class="legend-grid">
+      <div class="legend-card">
+        <h3><span class="dot" style="background: var(--success);"></span>场景 1：登录环境池 &amp; 跨账号验权</h3>
+        <p>每个账号登录后把完整 Cookie、LocalStorage、SessionStorage 存入环境变量池（AUTH_A / AUTH_B）。同账号后续用例跳过登录直接从首页点菜单；权限测试用 A 造数写 BOOK_ID 后秒切 B 上下文验权。</p>
+      </div>
+      <div class="legend-card">
+        <h3><span class="dot" style="background: var(--warning);"></span>场景 2：共享前缀 1~3 + 页内传 ID</h3>
+        <p>前 1~3 步一致的用例合并为公共节点。商品新增用例完成后将新 ID 存入环境变量（ENV.ID）；紧接着的编辑用例跳过登录和路由跳转，直接在页面内刷新并读取 ENV.ID 完成编辑。</p>
+      </div>
+      <div class="legend-card">
+        <h3><span class="dot" style="background: var(--ai);"></span>场景 3：AI 对话流式等待与两段断言</h3>
+        <p>针对生成式对话的异步特性，拆为：发送提示词 → 等待“思考中”状态收敛 → 先断言思考阶段是否成功结束 → 确认成功后再断言回答正文内容。</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const NODES = {
+      L1: {
+        badge: "登录前置",
+        title: "S1：多账号登录前置（按需触发）",
+        desc: "登录本身是一条独立前置用例，覆盖账号 A、账号 B 等多角色。仅当环境池中尚无对应快照或登录态过期时执行一次。",
+        state: "trigger: cache miss / expired",
+        color: "var(--primary)",
+        pill: null,
+      },
+      POOL: {
+        badge: "会话环境池",
+        title: "完整登录态环境变量池（Cookies + Local/SessionStorage）",
+        desc: "将各账号登录后的完整浏览器本地信息与 Cookie 持久化为环境变量池（AUTH_A / AUTH_B），后续用例按需加载，支持零重登与秒切账号。",
+        state: "ENV: AUTH_A, AUTH_B ready",
+        color: "var(--primary)",
+        pill: "both",
+      },
+      S2: {
+        badge: "公共节点",
+        title: "S2：打开首页（直接注入对应账号环境）",
+        desc: "后续用例发现同账号已登录，直接跳过 S1 进入首页，再点击菜单跳转各模块。",
+        state: "skip S1 · load AUTH_X",
+        color: "var(--primary)",
+        pill: "a",
+      },
+      S3: {
+        badge: "共享前缀",
+        title: "S3：点击菜单 → 业务页面（步骤 1~3 终点）",
+        desc: "多条用例前 1~3 步相同即合并为同一节点，停留在目标页供同页后续用例直接刷新复用。",
+        state: "prefix 1~3 shared",
+        color: "var(--primary)",
+        pill: "a",
+      },
+      P1: {
+        badge: "场景 1 · A",
+        title: "账号 A 视角：加载 AUTH_A 创建书目并导出 BOOK_ID",
+        desc: "直接使用环境池中的 AUTH_A 登录态创建一条资源（如私密书目），将返回的 ID 写入业务环境变量 ENV.BOOK_ID。",
+        state: "active=AUTH_A · ENV.BOOK_ID='B102'",
+        color: "var(--success)",
+        pill: "a",
+      },
+      P2: {
+        badge: "场景 1 · B",
+        title: "秒切账号 B：注入 AUTH_B 校验跨账号可见性",
+        desc: "不走退出与登录流程，直接切换环境变量 AUTH_B 启动上下文，读取 ENV.BOOK_ID 验证账号 B 是否能看到账号 A 的书。",
+        state: "switch -> AUTH_B · assert visibility",
+        color: "var(--success)",
+        pill: "b",
+      },
+      E1: {
+        badge: "场景 2 · 增",
+        title: "用例 1：商品页新增 → 写入 ENV.ITEM_ID",
+        desc: "在商品页完成新增操作后，提取新商品 ID 存入环境变量，供同页关联用例使用。",
+        state: "ENV.ITEM_ID = 'SKU_9021'",
+        color: "var(--warning)",
+        pill: "a",
+      },
+      E2: {
+        badge: "场景 2 · 改",
+        title: "用例 2：跳过 1~3 · 页内刷新读 ENV.ITEM_ID 编辑",
+        desc: "前 1~3 步完全一致，不重跑登录和路由跳转，直接在当前商品页刷新并依据 ENV.ITEM_ID 完成编辑操作。",
+        state: "skip S1~S3 · refresh & edit",
+        color: "var(--warning)",
+        pill: "a",
+      },
+      C1: {
+        badge: "场景 3 · 1",
+        title: "AI 对话：发送提示词",
+        desc: "在对话页输入测试 Prompt 并发送，等待模型开始流式生成。",
+        state: "prompt: submitted",
+        color: "var(--ai)",
+        pill: "a",
+      },
+      C2: {
+        badge: "场景 3 · 2",
+        title: "AI 对话：等待思考中",
+        desc: "监测流式输出与“思考中”状态指示器，直到思考结束且结果输出完毕。",
+        state: "status: thinking -> settled",
+        color: "var(--ai)",
+        pill: "a",
+      },
+      C3: {
+        badge: "场景 3 · 3",
+        title: "AI 对话：断言思考是否成功",
+        desc: "先断言思考阶段正常成功结束（无超时或错误态），再推进至内容断言。",
+        state: "assert: think_success == true",
+        color: "var(--ai)",
+        pill: "a",
+      },
+      C4: {
+        badge: "场景 3 · 4",
+        title: "AI 对话：断言输出内容",
+        desc: "思考成功后校验实际回答正文、关键结构或预期语义。",
+        state: "assert: answer content valid",
+        color: "var(--ai)",
+        pill: "a",
+      },
+    };
+
+    const SEQUENCE = [
+      { id: "L1", scen: ["all", "auth", "env", "ai"] },
+      { id: "POOL", scen: ["all", "auth", "env", "ai"] },
+      { id: "P1", scen: ["all", "auth"] },
+      { id: "P2", scen: ["all", "auth"] },
+      { id: "S2", scen: ["all", "env", "ai"] },
+      { id: "S3", scen: ["all", "env", "ai"] },
+      { id: "E1", scen: ["all", "env"] },
+      { id: "E2", scen: ["all", "env"] },
+      { id: "C1", scen: ["all", "ai"] },
+      { id: "C2", scen: ["all", "ai"] },
+      { id: "C3", scen: ["all", "ai"] },
+      { id: "C4", scen: ["all", "ai"] },
+    ];
+
+    const PACKET_ROUTES = [
+      { pathId: "e-l1-pool", scen: ["all", "auth", "env", "ai"], color: "var(--primary)", speed: 0.45, offset: 0.0 },
+      { pathId: "e-pool-s2", scen: ["all", "env", "ai"], color: "var(--primary)", speed: 0.45, offset: 0.35 },
+      { pathId: "e-s2-s3", scen: ["all", "env", "ai"], color: "var(--primary)", speed: 0.48, offset: 0.65 },
+      { pathId: "e-pool-p1", scen: ["all", "auth"], color: "var(--success)", speed: 0.42, offset: 0.1 },
+      { pathId: "e-p1-p2", scen: ["all", "auth"], color: "var(--success)", speed: 0.42, offset: 0.5 },
+      { pathId: "e-pool-p2", scen: ["all", "auth"], color: "var(--success)", speed: 0.16, offset: 0.25 },
+      { pathId: "e-s3-e1", scen: ["all", "env"], color: "var(--warning)", speed: 0.48, offset: 0.2 },
+      { pathId: "e-e1-e2", scen: ["all", "env"], color: "var(--warning)", speed: 0.45, offset: 0.6 },
+      { pathId: "e-s3-c1", scen: ["all", "ai"], color: "var(--ai)", speed: 0.45, offset: 0.1 },
+      { pathId: "e-c1-c2", scen: ["all", "ai"], color: "var(--ai)", speed: 0.48, offset: 0.35 },
+      { pathId: "e-c2-c3", scen: ["all", "ai"], color: "var(--ai)", speed: 0.48, offset: 0.6 },
+      { pathId: "e-c3-c4", scen: ["all", "ai"], color: "var(--ai)", speed: 0.48, offset: 0.85 },
+    ];
+
+    const diagramWrap = document.getElementById("diagram-wrap");
+    const particlesLayer = document.getElementById("particles-layer");
+    const btnToggle = document.getElementById("btn-toggle");
+    const btnStep = document.getElementById("btn-step");
+    const btnTheme = document.getElementById("btn-theme");
+    const modeBtns = Array.from(document.querySelectorAll(".mode-btn"));
+    const nodeGroups = Array.from(document.querySelectorAll(".node-group"));
+    const allEdges = Array.from(document.querySelectorAll(".flow-edge"));
+    const pillA = document.getElementById("pill-a");
+    const pillB = document.getElementById("pill-b");
+
+    let mode = "all";
+    let playing = true;
+    let stepIndex = 0;
+    let lastSwitchTs = performance.now();
+    let lastFrameTs = performance.now();
+
+    const particles = PACKET_ROUTES.map((cfg) => {
+      const pathEl = document.getElementById(cfg.pathId);
+      const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      circle.setAttribute("r", "4.2");
+      circle.setAttribute("fill", cfg.color);
+      circle.setAttribute("stroke", "var(--surface)");
+      circle.setAttribute("stroke-width", "1.5");
+      particlesLayer.appendChild(circle);
+      return {
+        ...cfg,
+        pathEl,
+        circle,
+        progress: cfg.offset,
+        length: pathEl.getTotalLength(),
+      };
+    });
+
+    function renderInspector(nodeId) {
+      const info = NODES[nodeId];
+      if (!info) return;
+      document.getElementById("insp-badge").textContent = info.badge;
+      document.getElementById("insp-title").textContent = info.title;
+      document.getElementById("insp-desc").textContent = info.desc;
+      document.getElementById("insp-state").textContent = info.state;
+
+      const highlightA = info.pill === "a" || info.pill === "both";
+      const highlightB = info.pill === "b" || info.pill === "both";
+      pillA.setAttribute("stroke", highlightA ? "var(--success)" : "var(--border)");
+      pillA.setAttribute("stroke-width", highlightA ? "1.8" : "1");
+      pillB.setAttribute("stroke", highlightB ? "var(--success)" : "var(--border)");
+      pillB.setAttribute("stroke-width", highlightB ? "1.8" : "1");
+    }
+
+    function applyVisualState() {
+      const activeId = SEQUENCE[stepIndex].id;
+      renderInspector(activeId);
+
+      modeBtns.forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.mode === mode);
+      });
+
+      nodeGroups.forEach((g) => {
+        const id = g.dataset.id;
+        const scens = (g.dataset.scen || "").split(",");
+        const rect = g.querySelector(".node-rect");
+        const ring = g.querySelector(".node-ring");
+        const isActive = id === activeId;
+        const dimmed = mode !== "all" && !scens.includes(mode) && !isActive;
+
+        g.style.opacity = dimmed ? "0.22" : "1";
+        if (isActive) {
+          rect.setAttribute("stroke", NODES[id].color);
+          rect.setAttribute("stroke-width", "2.5");
+          ring.setAttribute("opacity", "1");
+          ring.classList.add("active-pulse");
+        } else {
+          rect.setAttribute("stroke", "var(--border)");
+          rect.setAttribute("stroke-width", "1.5");
+          ring.setAttribute("opacity", "0");
+          ring.classList.remove("active-pulse");
+        }
+      });
+
+      allEdges.forEach((edge) => {
+        const scens = (edge.dataset.scen || "").split(",");
+        const dimmed = mode !== "all" && !scens.includes(mode);
+        edge.style.opacity = dimmed ? "0.14" : "0.9";
+        edge.setAttribute("stroke-width", dimmed ? "1.5" : "2.2");
+      });
+
+      particles.forEach((p) => {
+        const visible = mode === "all" || p.scen.includes(mode);
+        p.circle.style.opacity = visible ? "1" : "0.08";
+      });
+    }
+
+    function filteredIndices() {
+      return SEQUENCE.map((s, i) => (s.scen.includes(mode) ? i : -1)).filter((i) => i >= 0);
+    }
+
+    function advanceStep() {
+      const list = filteredIndices();
+      const pos = list.indexOf(stepIndex);
+      stepIndex = list[(pos + 1) % list.length];
+      applyVisualState();
+    }
+
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+      lastFrameTs = now;
+
+      if (playing) {
+        for (const p of particles) {
+          p.progress = (p.progress + p.speed * dt) % 1;
+          const pt = p.pathEl.getPointAtLength(p.progress * p.length);
+          p.circle.setAttribute("cx", pt.x.toFixed(1));
+          p.circle.setAttribute("cy", pt.y.toFixed(1));
+        }
+        if (now - lastSwitchTs >= 2400) {
+          lastSwitchTs = now;
+          advanceStep();
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        mode = btn.dataset.mode;
+        const list = filteredIndices();
+        if (!list.includes(stepIndex)) {
+          stepIndex = list[0];
+        }
+        lastSwitchTs = performance.now();
+        applyVisualState();
+      });
+    });
+
+    btnToggle.addEventListener("click", () => {
+      playing = !playing;
+      diagramWrap.classList.toggle("flow-paused", !playing);
+      btnToggle.textContent = playing ? "暂停动画" : "播放动画";
+      lastFrameTs = performance.now();
+      lastSwitchTs = performance.now();
+    });
+
+    btnStep.addEventListener("click", () => {
+      playing = false;
+      diagramWrap.classList.add("flow-paused");
+      btnToggle.textContent = "播放动画";
+      advanceStep();
+    });
+
+    btnTheme.addEventListener("click", () => {
+      const root = document.documentElement;
+      const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      btnTheme.textContent = next === "dark" ? "切换浅色" : "切换深色";
+    });
+
+    nodeGroups.forEach((g) => {
+      g.addEventListener("click", () => {
+        const idx = SEQUENCE.findIndex((s) => s.id === g.dataset.id);
+        if (idx >= 0) {
+          stepIndex = idx;
+          lastSwitchTs = performance.now();
+          applyVisualState();
+        }
+      });
+    });
+
+    for (const p of particles) {
+      const pt = p.pathEl.getPointAtLength(p.progress * p.length);
+      p.circle.setAttribute("cx", pt.x.toFixed(1));
+      p.circle.setAttribute("cy", pt.y.toFixed(1));
+    }
+    applyVisualState();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
