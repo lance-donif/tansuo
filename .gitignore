@@ -20,5 +20,11 @@ accounts.yaml
 .DS_Store
 Thumbs.db
 
-# Local DSH checkout for plugin debugging
+# Local DSH checkout & MCP artifacts
 .dsh-repo/
+.playwright-mcp/
+
+# Local brainstorm / review / drift scratch docs
+design_draft.md
+goldfish_review_report.md
+2026-12-10_DRIFT_REPORT.md

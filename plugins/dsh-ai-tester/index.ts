@@ -304,7 +304,7 @@ export function apply(ctx: CordisContext): void {
         "## 本机 Runtime 与约定",
         `- aitest CLI: \`node "${cliEntry}"\``,
         `- 夹具导入: \`import { test, expect, EnvError } from "ai-tester/fixtures";\``,
-        ...(pwTestEntry ? [`- 探查 Playwright 入口（写临时 Node 探针脚本时直接 \`import { chromium } from "${pwTestEntry.split(sep).join("/")}";\`）`] : []),
+        ...(pwTestEntry ? [`- 探查 Playwright 入口（CJS 模块，临时探针脚本放在系统临时目录，用 \`const pw = await import("${pwTestEntry.split(sep).join("/")}"); const { chromium } = pw.default;\`）`] : []),
         `- 技能资源根目录: \`${skillsDir}\``,
         `- 速查表已覆盖的 CLI / YAML / 夹具规范直接套用，启动阶段不要泛读插件源码目录；如遇 MCP 返回的 \`[Snapshot](...)\` 绝对路径，可直接读取；存在遮罩弹窗时先关闭实际可点击按钮或按 Escape 确认消失。`,
       ].join("\n");
