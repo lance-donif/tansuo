@@ -6,6 +6,8 @@
 
 ## Interface
 
+- [`context`](./context.ts) 按项目和字节预算读取一页需求。用返回的 next 继续，需求变化后须重新核对。
+
 - [`approve.ts:runApproveCommand`](./approve.ts)：交互式 TTY 审阅 `expected` 与 `kind: assert` 代码块差异并写入 `approvals/<project>/<case_id>.json`。
 - [`check.ts:runCheckCommand`](./check.ts)：对单条或全量用例执行 YAML / AST 与可选审批哈希校验，输出终端报告或 JSON。
 - [`doctor.ts:runDoctorCommand`](./doctor.ts)：执行断网环境自检（Node 版本、Chromium 及 Linux `ldd` 缺库检测、`onnxruntime-node`、并发 `#snippets` 隔离夹具）。

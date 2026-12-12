@@ -4,6 +4,8 @@
 
 本目录汇集 AI 测试员 12 项核心技能（其中 6 项第三方技能依据 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) 以 MIT 许可证引入并保留各自 `LICENSE`）。技能分为两类：含可执行辅助脚本/门禁代码并具备子目录契约的技能（2 项），以及纯 Markdown 规范技能（10 项）。
 
+五项较长的技能把详细示例移到同目录的 GUIDE.md。DSH 只加载使用中的技能入口，按章节读取补充资料。
+
 ## Subdirectories & Boundaries
 
 ### Code-Bearing Skills

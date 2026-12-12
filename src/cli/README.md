@@ -2,12 +2,12 @@
 
 ## Overview
 
-`src/cli` 提供 `aitest` 命令行主入口、全局选项解析与 12 个子命令路由分发，本地与内网执行端共用该命令行前端。
+`src/cli` 提供 `aitest` 命令行主入口、全局选项解析与 13 个子命令路由分发，本地与内网执行端共用该命令行前端。
 
 ## Interface
 
 - [`index.ts:CliCommandHandler`](./index.ts)：统一的异步子命令处理器签名 `(args: string[], configPath: string) => Promise<number>`。
-- [`index.ts:runCli`](./index.ts)：CLI 主入口函数，解析全局参数并分派至 `save`、`plan`、`sync`、`kb-search`、`check`、`approve`、`run`、`pack`、`poll`、`graph`、`serve`、`doctor`。
+- [`index.ts:runCli`](./index.ts)：CLI 主入口函数，解析全局参数并分派至 `context`、`save`、`plan`、`sync`、`kb-search`、`check`、`approve`、`run`、`pack`、`poll`、`graph`、`serve`、`doctor`。
 - 子命令实现契约：[./commands/README.md](./commands/README.md)。
 
 ## Invariants

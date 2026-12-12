@@ -11,6 +11,7 @@ import { runPackCommand } from "./commands/pack.ts";
 import { runPollCommand } from "./commands/poll.ts";
 import { runRunCommand } from "./commands/run.ts";
 import { runServeCommand } from "./commands/serve.ts";
+import { runContextCommand } from "./commands/context.ts";
 import { runPlanCommand } from "./commands/plan.ts";
 import { runSaveCommand } from "./commands/save.ts";
 import { runSyncCommand } from "./commands/sync.ts";
@@ -18,6 +19,7 @@ import { runSyncCommand } from "./commands/sync.ts";
 export type CliCommandHandler = (args: string[], configPath: string) => Promise<number>;
 
 const COMMANDS: Readonly<Record<string, CliCommandHandler>> = {
+  context: runContextCommand,
   plan: runPlanCommand,
   save: runSaveCommand,
   sync: runSyncCommand,
@@ -44,6 +46,7 @@ Global Options:
   -v, --version     Show version
 
 Commands:
+  context           Read one bounded requirements page (project [bytes] [cursor])
   plan              Ask the configured model for a scenario draft (project [requirement-id ...])
   save              Save a new draft and its adjacent spec under the business node
   sync              Pull shared meta/kb/ and meta/nodes.yaml read-only to local cache

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
+import { registerContext, SKILL_MARKER, type ContextScope } from "./context.ts";
 import { registerWorkbench, type WorkbenchScope } from "./workbench.ts";
 import { resolvePinnedPlaywright, type PinnedPlaywright } from "./pinned-playwright.ts";
 
@@ -58,7 +59,8 @@ export interface CordisSkillsService {
 
 export interface CordisContext {
   skills: CordisSkillsService;
-  inject(keys: string[], setup: (scope: WorkbenchScope) => void): void;
+  inject(keys: ["tokenMeter"], setup: (scope: ContextScope) => void): void;
+  inject(keys: ["commands", "workingDirectory"], setup: (scope: WorkbenchScope) => void): void;
 }
 
 function resolvePackageRoot(): string {
@@ -156,19 +158,10 @@ export function apply(ctx: CordisContext): void {
   const cliPrefix = pinned
     ? `"${process.execPath}" "${join(pkgRoot, "dist", "plugins", "dsh-ai-tester", "playwright-cli.js")}"`
     : "";
-  const runtimeBlock = [
-    "",
-    "## 本机 Runtime 与约定",
-    `- aitest CLI: \`node "${join(pkgRoot, "dist", "cli", "index.js")}"\``,
-    `- 夹具导入: \`import { test, expect, EnvError } from "ai-tester/fixtures";\``,
-    ...(pinned
-      ? [
-          `- Playwright CLI（仅浏览器探索）: \`${cliPrefix} --run <run-id> --role <role> <command>\`，每次调用带相同的 \`--run\` 与 \`--role\`，规则见 \`playwright-cli\` 技能开头的「AI Tester 调用规则」`,
-        ]
-      : []),
-    `- 技能资源根目录: \`${skillsDir}\``,
-    `- 速查表已覆盖的 CLI / YAML / 夹具规范直接套用，启动阶段不要泛读插件源码目录；CLI 输出的 \`[Snapshot](...)\` 和截图都是绝对路径，可直接读取；存在遮罩弹窗时先关闭实际可点击按钮或按 Escape 确认消失。`,
-  ].join("\n");
+  const cli = `\n\n本机 aitest 命令前缀为 \`node "${join(pkgRoot, "dist", "cli", "index.js")}"\`。`;
+  const browser = cliPrefix
+    ? `\n浏览器探索只用 \`${cliPrefix} --run <run-id> --role <role> <command>\`，先查 playwright-cli 的调用规则。`
+    : "";
 
   ctx.skills.registerProvider(() => ({
     name: "ai-tester",
@@ -271,12 +264,13 @@ export function apply(ctx: CordisContext): void {
       const { rank: _rank, locator: _locator, ...summary } = candidate;
       const official = pinned?.skillFile === candidate.locator;
       const content = official && cliPrefix
-        ? invocationRules(cliPrefix) + parsed.body.replace(/\n## Installation\n[\s\S]*?(?=\n## |$)/, "")
-        : `${parsed.body}${runtimeBlock}`;
-      return { ...summary, content };
+        ? invocationRules(cliPrefix) + parsed.body.split("\n## Commands", 1)[0]
+        : parsed.body + cli + (["ai-tester","agentic-browser-testing"].includes(candidate.name) ? browser : "");
+      return { ...summary, content: SKILL_MARKER + "\n" + content };
     },
   }));
 
+  ctx.inject(["tokenMeter"], registerContext);
   ctx.inject(["commands", "workingDirectory"], registerWorkbench);
 }
 
@@ -292,6 +286,7 @@ function invocationRules(prefix: string): string {
     "- 禁用命令：`state-load`、`state-save`、`cookie-*`、`localstorage-*`、`sessionstorage-*` 会读取或导出登录态；`install`、`install-browser`、`show`、`tray`、`close-all`、`kill-all`、`delete-data` 不属于探索流程。",
     "- 输出：快照与截图落在任务临时目录，`--filename` 只接受该目录内的绝对路径，通常直接省略；不要把原始探索产物写进项目、用例包、报告或知识库。",
     "- 请求证据：`request-body` 与 `response-body` 只用于明确的合成测试数据；真实登录只保留路由、方法、状态码和非敏感测试标识，字段形状以授权的接口契约为准。",
+    "- 常用命令有 `snapshot`、`click <ref>`、`fill <ref> <text>`、`press Enter`、`close`。只按需查看本目录 SKILL.md 的 Commands、Snapshots 或 Targeting elements 章节。",
     "- 不要参考 `references/test-generation.md` 与 `references/storage-state.md`：用例由 `ai-tester` 与 `case-design` 技能编写，并经 `aitest approve` 签认。",
     "",
   ].join("\n");

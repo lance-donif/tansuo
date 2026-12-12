@@ -117,6 +117,7 @@ test("plugin → catalog → concurrent UI, API and mixed replay → downloadabl
   apply({
     skills:{registerProvider(factory){provider=factory({});}},
     inject(keys,setup) {
+      if (keys[0] === "tokenMeter") return;
       assert.deepEqual(keys,["commands","workingDirectory"]);
       setup({
         effect(init){ cleanup.push(init()); },

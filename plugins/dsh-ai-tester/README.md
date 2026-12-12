@@ -27,4 +27,32 @@ dsh --profile web
 DSH_BIN=/absolute/path/to/dsh pnpm run test:dsh
 ```
 
-测试在临时 DSH_HOME 安装并启动 Web profile，创建 standard 会话，检查技能、命令、工作台、原生 Todo 完整写入、重复内容拒绝、完成状态回读和退出清理。测试不向模型发请求。
+测试在临时 DSH_HOME 安装并启动 Web profile，创建 standard 会话，检查技能、命令、工作台、原生 Todo 完整写入、重复内容拒绝、完成状态回读和退出清理。测试使用本地脚本模型，不向外部模型发请求。
+
+## 长对话
+
+输入 `/ai-tester 测试报表导出` 或在对话中让模型调用 ai-tester 技能。DSH 提供 tokenMeter 时，插件结合已提交历史与即将发送的消息估算压力。在同一会话中，紧接测试任务回复“继续”会提示核对进度。切换工作区、开始无关任务或重启宿主后，请重新指定测试目标。
+
+| DSH 报告的窗口 | 正常读取一页的上限 |
+|---|---|
+| 128K | 4096 字节 |
+| 256K | 8192 字节 |
+| 1M | 16384 字节 |
+
+未知容量和切换模型后尚未确认容量时按 128K 估算。占用达到 55% 时建议每页 2048 字节，达到 70% 时提示保存进度、暂停大段读取。余量容不下提示时跳过。插件只在进入测试、预算变化、明确接续或压缩成功后补充简短提示。阈值是插件的读取策略。压缩时机、输出预留、工具结果裁剪与图片卸载由宿主控制。
+
+### 文件与进度
+
+```sh
+node dist/cli/index.js context demo 4096
+```
+
+命令按项目读取 `meta/requirements.yaml`，输出一页含换行在内不超过指定字节的 JSON。将 next 作为下一次的最后一个参数，直到 next 为空值。超长单条使用 fragment 和 final 表示该行 JSON 的连续片段。清单内容或顺序改变会使旧游标失效。页面限制只约束此命令的输出，不能限制用户输入或其他工具的返回量。每次运行仍需解析清单文件。
+
+主技能要求执行期间按任务更新 `meta/test-plan.md` 中的游标、业务任务 ID、证据和未完成事项。恢复时须核对工作区与用户目标，避免重复提交。插件不会将本地文件内容自动广播给其他对话，也不会在进程中断后自动重跑。任务进度落盘依赖执行模型遵循技能指令。
+
+### 对照实现和验证范围
+
+- [DSH 分词计量](https://github.com/deepseek-ai/deepseek-harness/tree/741a7ae1/packages/llm/token-meter)、[自动压缩](https://github.com/deepseek-ai/deepseek-harness/tree/741a7ae1/packages/compaction/compaction-basic) 与 [Todo 提醒](https://github.com/deepseek-ai/deepseek-harness/blob/741a7ae1/packages/todo/tool-todo/src/reminder.ts) 提供宿主计量、压缩和步骤钩子。
+- 对照 [dsh-engram](https://github.com/kenz1117/dsh-engram/blob/6300e8d/src/index.ts) 的压缩后去重提醒、[dsh-context-panel](https://github.com/aloscha-elk/dsh-context-panel/blob/a76839a/client.js) 的占用展示和 [dsh-quick-compact](https://github.com/FrontierMindLab/dsh-quick-compact/tree/ba25ffe/plugins/dsh-quick-compact) 的原生命令调用。没有引入这些插件作为依赖。
+- `test:dsh` 在两版真实 DSH 的 standard 预设中使用本地脚本模型，构造长文档与工具调用，触发原生压缩，检查下一次请求的恢复提示。另测窗口切换、临界压力、重复提醒与普通输入。测试不衡量远程提供商的实际分词、计费或模型遵循率。

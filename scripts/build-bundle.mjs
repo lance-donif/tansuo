@@ -263,6 +263,7 @@ function main() {
     engines: rootPkg.engines,
     bin: rootPkg.bin,
     dependencies: rootPkg.dependencies,
+    peerDependencies: rootPkg.peerDependencies,
   };
   writeFileSync(join(outDir, "package.json"), `${JSON.stringify(runtimePkg, null, 2)}\n`, "utf8");
 

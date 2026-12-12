@@ -23,6 +23,10 @@ node dist/cli/index.js serve --mode local
 
 没有桌面的执行机请显式配置 `headless: true`，或使用虚拟显示器。工具不会自动切换为无头模式。
 
+## DSH 对话测试
+
+输入 `/ai-tester 测试本项目的报表流程`。插件按模型窗口和当前用量提示分批读取需求，支持 128K、256K 和 1M。执行阶段在本地保留计划、游标和证据，压缩后先核对进度。详见[读取预算与接续方式](plugins/dsh-ai-tester/README.md#长对话)。
+
 ## 从一次测试开始
 
 1. 入口技能 [ai-tester](skills/ai-tester/SKILL.md) 根据任务选择其余 11 项技能。可提供整批需求资料，也可只测试指定模块。没有独立需求清单时，系统无法计算整个产品的需求覆盖率。
@@ -39,7 +43,7 @@ node dist/cli/index.js serve --mode local
 | `pnpm test` | Node 单元测试及 Tear 属性测试 |
 | `pnpm run test:tear` | Bun 宿主的 Tear 模型测试，每项 200 轮 |
 | `pnpm run test:all` | 以上两类测试 |
-| `pnpm run test:dsh` | 使用 DSH_BIN 或 PATH 中的 dsh 测试真实 Web profile、工作台和 Todo 写入 |
+| `pnpm run test:dsh` | 使用 DSH_BIN 或 PATH 中的 dsh 测试真实 Web profile、工作台、Todo 和三种窗口下的长对话压缩 |
 | `pnpm run test:workbench` | 构建后用模拟 Cordis 宿主、真实 Chromium、临时工作区及回环站点检查完整回放。可通过 CHROMIUM_PATH 指定浏览器 |
 
 参阅 [设计索引](docs/designs/SITEMAP.md)、[技能目录](skills/README.md)、[测试清单](egm_lite_checklist.md)。

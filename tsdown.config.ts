@@ -21,6 +21,7 @@ export default defineConfig({
   shims: false,
   deps: {
     neverBundle: [
+      "@deepseek-ai/dsh-llm",
       "@playwright/test",
       "playwright",
       "playwright-core",
