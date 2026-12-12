@@ -1,6 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
 import {
   cpSync,
+  closeSync,
+  openSync,
+  readSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -144,6 +147,15 @@ function checkLinuxLdd(executablePath: string): string[] {
   if (process.platform !== "linux") {
     return [];
   }
+  // Distributions often expose Chromium as a launcher script. Launch it below.
+  const fd = openSync(executablePath, "r");
+  try {
+    const header = Buffer.alloc(2);
+    readSync(fd, header, 0, header.length, 0);
+    if (header.toString() === "#!") return [];
+  } finally {
+    closeSync(fd);
+  }
   const output = execFileSync("ldd", [executablePath], { encoding: "utf8" });
   const missing: string[] = [];
   for (const line of output.split(/\r?\n/)) {
@@ -206,6 +218,7 @@ async function checkOnnxRuntime(
 async function runDoctorFixtureIsolation(
   pkgRoot: string,
   executablePath: string,
+  headless: boolean,
 ): Promise<DoctorCheckItem> {
   const fixtureDir = resolveDoctorFixtureDir(pkgRoot);
   const sampleHtmlPath = join(fixtureDir, "sample.html");
@@ -248,7 +261,7 @@ async function runDoctorFixtureIsolation(
         `  reporter: [["json", { outputFile: ${JSON.stringify(reportJsonPath)} }]],`,
         "  use: {",
         `    baseURL: ${JSON.stringify(started.url)},`,
-        "    headless: true,",
+        `    headless: ${headless},`,
         `    launchOptions: { executablePath: ${JSON.stringify(executablePath)} },`,
         "  },",
         "};",
@@ -360,7 +373,7 @@ export async function runDoctorCommand(args: string[], configPath: string): Prom
           detail: `Missing Linux shared libraries:\n  ${missingLibs.join("\n  ")}`,
         });
       } else {
-        const browser = await pw.chromium.launch({ executablePath, headless: true });
+        const browser = await pw.chromium.launch({ executablePath, headless: config.headless });
         await browser.close();
         checks.push({
           name: "chromium",
@@ -380,7 +393,7 @@ export async function runDoctorCommand(args: string[], configPath: string): Prom
   checks.push(await checkOnnxRuntime(config, requireModel));
 
   if (executablePath && existsSync(executablePath)) {
-    checks.push(await runDoctorFixtureIsolation(pkgRoot, executablePath));
+    checks.push(await runDoctorFixtureIsolation(pkgRoot, executablePath, config.headless));
   } else {
     checks.push({
       name: "doctor-fixture",

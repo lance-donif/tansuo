@@ -6,7 +6,7 @@ const state = {
   runs: [],
   cases: [],
   graph: null,
-  activeTab: "overview",
+  activeTab: "cases",
 };
 
 function esc(value) {
@@ -78,8 +78,8 @@ function renderOverview(data) {
   if (modeSub) {
     modeSub.textContent =
       data.mode === "server"
-        ? `只读质量证据 · 内网执行端（已统计 ${data.metrics_scope.total_scheduled_full_runs} 次定时全库回放）`
-        : `只读质量证据 · 本地模式（已统计 ${data.metrics_scope.total_scheduled_full_runs} 次定时全库回放）`;
+        ? `内网执行端（已统计 ${data.metrics_scope.total_scheduled_full_runs} 次定时全库回放）`
+        : `本地模式（已统计 ${data.metrics_scope.total_scheduled_full_runs} 次定时全库回放）`;
   }
 
   const latest = data.latest_full_run;
@@ -103,7 +103,7 @@ function renderOverview(data) {
     `活跃 ${def.active_cycles} · 确认 ${def.confirmed_bug} · 误报 ${def.false_positive} · 待定级 ${def.pending_triage}`;
 
   const cov = data.coverage;
-  doc.getElementById("kpi-node-coverage").textContent = pct(cov.rate);
+  doc.getElementById("kpi-node-coverage").textContent = cov.total_registered_nodes ? pct(cov.rate) : "未知";
   doc.getElementById("kpi-node-meta").textContent =
     `${cov.verified_nodes} / ${cov.total_registered_nodes} 已注册节点 · 候选 ${cov.candidate_nodes.length} 个`;
 
@@ -296,6 +296,10 @@ async function openRunDetail(runId) {
     ? `<a class="btn" href="${esc(detail.excel_url)}" target="_blank" rel="noreferrer">下载 Excel</a>`
     : "";
 
+  const matrix = detail.coverage_matrix;
+  byId("run-coverage").textContent = matrix.length
+    ? "本批已确认且通过的关联需求 " + matrix.filter(r => r.verified).length + " / " + matrix.length + " · 明细见 Excel 需求覆盖矩阵"
+    : "未提供需求清单，整体需求覆盖率未知";
   const caseRows = (detail.cases ?? [])
     .map((c) => {
       const evidence = [
@@ -336,56 +340,214 @@ async function openRunDetail(runId) {
   `;
 }
 
-function renderCasesTable(cases) {
-  state.cases = cases;
-  const projSelect = doc.getElementById("cases-filter-project");
-  const currentProj = projSelect?.value ?? "";
-  if (projSelect) {
-    const projects = [...new Set(cases.map((c) => c.project))].sort();
-    projSelect.innerHTML =
-      '<option value="">全部项目</option>' +
-      projects.map((p) => `<option value="${esc(p)}"${p === currentProj ? " selected" : ""}>${esc(p)}</option>`).join("");
+const byId = id => doc.getElementById(id);
+const selected = new Map();
+const keyOf = c => JSON.stringify([c.project, c.case_id]);
+const runnable = c => c.automation === "auto" && c.status === "active";
+let folder = [];
+let page = 0;
+let visible = [];
+const pageSize = 80;
+
+function folderPath(c) {
+  const parts = c.node.split(".");
+  if (parts[0] === c.project) parts.shift();
+  return [c.project, ...parts];
+}
+
+function catalogTree(cases) {
+  const root = { children: new Map(), count: cases.length, path: [] };
+  for (const c of cases) {
+    let group = root;
+    for (const name of folderPath(c)) {
+      if (!group.children.has(name)) {
+        group.children.set(name, { children: new Map(), count: 0, path: [...group.path, name] });
+      }
+      group = group.children.get(name);
+      group.count++;
+    }
   }
+  function branch(group, name) {
+    const path = JSON.stringify(group.path);
+    const button = `<button class="folder" data-folder="${esc(path)}" aria-pressed="${path === JSON.stringify(folder)}"><span>${esc(name)}</span><small>${group.count}</small></button>`;
+    if (!group.children.size) return button;
+    const children = [...group.children].map(([title, child]) => branch(child, title)).join("");
+    return `<details ${group.path.length < 2 || group.path.every((v,i) => folder[i] === v) ? "open" : ""}><summary>${button}</summary><div>${children}</div></details>`;
+  }
+  byId("folders").innerHTML = branch(root, "全部用例");
+}
 
-  const filterProj = doc.getElementById("cases-filter-project")?.value ?? "";
-  const filterMethod = doc.getElementById("cases-filter-method")?.value ?? "";
-  const filterStatus = doc.getElementById("cases-filter-status")?.value ?? "";
+function updateChecks() {
+  const items = visible.filter(runnable);
+  const count = items.filter(c => selected.has(keyOf(c))).length;
+  const box = byId("page-all");
+  if (box) {
+    box.checked = items.length > 0 && count === items.length;
+    box.indeterminate = count > 0 && count < items.length;
+    box.disabled = !items.length;
+  }
+  byId("run-picked").disabled = !selected.size;
+  byId("selection").textContent = "已选 " + selected.size + " 条";
+}
 
-  const filtered = cases.filter(
-    (c) =>
-      (!filterProj || c.project === filterProj) &&
-      (!filterMethod || c.method === filterMethod) &&
-      (!filterStatus || c.status === filterStatus),
-  );
+function renderCasesTable(cases) {
+  if (cases !== state.cases) {
+    state.cases = cases;
+    const valid = new Set(cases.filter(runnable).map(keyOf));
+    for (const key of selected.keys()) if (!valid.has(key)) selected.delete(key);
+    catalogTree(cases);
+  }
+  const search = byId("case-search").value.trim().toLowerCase();
+  const mode = byId("case-mode").value;
+  const filtered = cases.filter(c => {
+    const path = folderPath(c);
+    return folder.every((v,i) => path[i] === v) && (!mode || c.flow?.mode === mode)
+      && [c.case_id, c.title, c.node, c.requirement].some(s => s.toLowerCase().includes(search));
+  });
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  page = Math.min(page, pages - 1);
+  visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  byId("case-path").textContent = folder.join("  /  ") || "全部用例";
+  byId("case-count").textContent = filtered.length + " 条 · 第 " + (page+1) + " / " + pages + " 页";
+  byId("prev").disabled = !page;
+  byId("next").disabled = page + 1 >= pages;
+  const rows = visible.map((c,i) => `<tr>
+    <td><input type="checkbox" data-index="${i}" aria-label="选择 ${esc(c.title)}" ${selected.has(keyOf(c)) ? "checked" : ""} ${runnable(c) ? "" : "disabled"}></td>
+    <td><strong>${esc(c.title)}</strong><br><small>${esc(c.case_id)} · ${esc(c.node)}</small></td>
+    <td><span class="pill pill-blue">${esc(c.status === "archived" ? "已归档" : c.automation === "manual" ? "手工" : ({ui:"UI",api:"API",mixed:"混合"})[c.flow?.mode] ?? "自动")}</span></td>
+    <td>${esc(c.priority)}</td><td>${esc(c.owner)}</td>
+    <td>${c.last_result ? statusPill(c.last_result) : '<span class="muted">未运行</span>'}</td>
+  </tr>`).join("");
+  byId("cases-table").innerHTML = rows ? `<table><thead><tr><th><input id="page-all" type="checkbox" aria-label="全选本页"></th><th>用例 / 节点</th><th>方式</th><th>优先级</th><th>负责人</th><th>最近全库</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div class="empty-cases"><strong>这里还没有用例</strong><p>通过 aitest save 保存用例后，刷新即可按业务节点查看。</p></div>';
+  updateChecks();
+}
 
-  const el = doc.getElementById("cases-table");
-  if (!el) return;
-  if (filtered.length === 0) {
-    el.innerHTML = '<p class="muted">暂无匹配的用例。</p>';
+async function post(path, body = {}) {
+  const res = await fetch(path, { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? res.statusText);
+  return data;
+}
+
+async function setupBrowserMode() {
+  const toggle = byId("headless");
+  toggle.disabled = true;
+  const status = byId("browser-status");
+  function render(headless) {
+    toggle.checked = headless;
+    toggle.disabled = false;
+    status.textContent = headless ? "新会话隐藏窗口" : "新会话显示窗口";
+  }
+  try {
+    const settings = await apiGet("/api/settings");
+    render(settings.headless);
+  } catch {
+    status.textContent = "请在本机检查设置";
     return;
   }
+  toggle.onchange = async () => {
+    const headless = toggle.checked;
+    toggle.disabled = true;
+    status.textContent = "正在保存…";
+    try {
+      const saved = await post("/api/settings", {headless});
+      render(saved.headless);
+    } catch (error) {
+      render(!headless);
+      showBanner(error.message);
+    }
+  };
+}
 
-  const rows = filtered
-    .map(
-      (c) => `<tr>
-        <td><code>${esc(c.case_id)}</code></td>
-        <td>${esc(c.title)}</td>
-        <td>${esc(c.project)}</td>
-        <td><code>${esc(c.node)}</code></td>
-        <td>${esc(c.method)}</td>
-        <td>${esc(c.automation)}</td>
-        <td>${esc(c.priority)}</td>
-        <td>${esc(c.owner)}</td>
-        <td>${statusPill(c.status)}</td>
-        <td>${c.last_result ? (c.last_result === "passed" ? '<span class="pill pill-green">passed</span>' : categoryPill(c.last_category, false)) : '<span class="muted">未运行</span>'}</td>
-      </tr>`,
-    )
-    .join("");
+function openFolder(path) {
+  folder = path;
+  page = 0;
+  byId("case-search").value = byId("case-mode").value = "";
+  catalogTree(state.cases);
+  renderCasesTable(state.cases);
+  switchTab("cases");
+}
 
-  el.innerHTML = `<table>
-    <thead><tr><th>case_id</th><th>标题</th><th>项目</th><th>节点</th><th>方法</th><th>自动化</th><th>优先级</th><th>负责人</th><th>状态</th><th>最近全库结果</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>`;
+let timer;
+async function refreshJobs() {
+  clearTimeout(timer);
+  const {jobs} = await apiGet("/api/jobs");
+  const names = {queued:"排队中",running:"执行中",paused:"批次间暂停",stopping:"本批后停止",cancelled:"已取消",completed:"已完成",failed:"未通过"};
+  byId("jobs").innerHTML = jobs.length ? jobs.map(job => {
+    const action = (name,title) => `<button class="btn" data-action="${name}" data-job="${esc(job.id)}">${title}</button>`;
+    return `<div class="job"><strong>${esc(job.project)}</strong><span>${names[job.phase]}</span>
+      <progress value="${job.finished}" max="${job.total || 1}"></progress>
+      <span>${job.finished} / ${job.total} · 并发 ${job.workers ?? "—"}</span><span>${esc(job.message)}</span>
+      ${job.phase === "running" ? action("pause","暂停") : job.phase === "paused" ? action("resume","继续") : ""}
+      ${["queued","running","paused"].includes(job.phase) ? action("stop","停止") : ""}
+      ${job.report ? action("report","查看报告") : ""}</div>`;
+  }).join("") : '<p class="muted">暂无本地任务。请前往用例库勾选用例。</p>';
+  if (jobs.some(j => ["queued","running","paused","stopping"].includes(j.phase))) {
+    timer = setTimeout(() => refreshJobs().catch(e => showBanner(e.message)), 1200);
+  }
+}
+
+function setupCatalog() {
+  byId("folders").onclick = e => {
+    const btn = e.target.closest("[data-folder]");
+    if (btn) { e.preventDefault(); openFolder(JSON.parse(btn.dataset.folder)); }
+  };
+  byId("graph-svg-wrap").onclick = byId("graph-nodes-table").onclick = e => {
+    const btn = e.target.closest("[data-node]");
+    if (!btn) return;
+    const node = btn.dataset.node;
+    const match = state.cases.find(c => c.node === node);
+    openFolder(match ? folderPath(match) : node.split("."));
+  };
+  byId("case-search").oninput = byId("case-mode").onchange = () => { page = 0; renderCasesTable(state.cases); };
+  byId("prev").onclick = () => { page--; renderCasesTable(state.cases); };
+  byId("next").onclick = () => { page++; renderCasesTable(state.cases); };
+  byId("clear-picked").onclick = () => { selected.clear(); renderCasesTable(state.cases); };
+  byId("cases-table").onchange = e => {
+    const box = e.target;
+    const items = box.id === "page-all" ? visible.filter(runnable) : [visible[Number(box.dataset.index)]];
+    for (const item of items) {
+      if (box.checked) selected.set(keyOf(item), item);
+      else selected.delete(keyOf(item));
+    }
+    if (box.id === "page-all") renderCasesTable(state.cases);
+    else updateChecks();
+  };
+  byId("run-picked").onclick = async () => {
+    const workers = byId("workers");
+    if (!workers.reportValidity()) return;
+    byId("run-picked").disabled = true;
+    try {
+      const groups = new Map();
+      for (const item of selected.values()) {
+        if (!groups.has(item.project)) groups.set(item.project, []);
+        groups.get(item.project).push(item);
+      }
+      for (const [project,items] of groups) {
+        await post("/api/rerun", {project, case_ids:items.map(c => c.case_id), workers: Number(workers.value)});
+        for (const c of items) selected.delete(keyOf(c));
+      }
+      switchTab("rerun");
+      showBanner(state.overview.mode === "server" ? "已提交至共享队列，等待执行端轮询" : "");
+    } catch (err) { showBanner(err.message); }
+    finally { renderCasesTable(state.cases); }
+  };
+  byId("jobs").onclick = async e => {
+    const button = e.target.closest("[data-action]");
+    if (!button) return;
+    const {job, action} = button.dataset;
+    try {
+      if (action === "report") {
+        switchTab("runs");
+        await openRunDetail(job);
+        byId("run-detail-card").scrollIntoView({block:"center"});
+      } else {
+        await post("/api/jobs/" + job + "/" + action);
+        await refreshJobs();
+      }
+    } catch (err) { showBanner(err.message); }
+  };
 }
 
 function renderGraph(graph) {
@@ -407,7 +569,7 @@ function renderGraph(graph) {
   const summaryEl = doc.getElementById("graph-summary");
   if (summaryEl) {
     summaryEl.innerHTML = `
-      <span>覆盖率：<strong>${pct(graph.coverage.rate)}</strong> (${graph.coverage.verified_nodes} / ${graph.coverage.total_registered_nodes})</span>
+      <span>覆盖率：<strong>${graph.coverage.total_registered_nodes ? pct(graph.coverage.rate) : "未知"}</strong> (${graph.coverage.verified_nodes} / ${graph.coverage.total_registered_nodes})</span>
       <span>来源运行：<code>${esc(graph.source_run_id ?? "暂无")}</code></span>
       <span>活跃边：<strong>${edges.length}</strong></span>
       <span>候选节点：<strong>${graph.candidate_nodes.length}</strong></span>
@@ -461,7 +623,7 @@ function renderGraph(graph) {
             n.status === "verified" ? "#dcfce7" : n.status === "pending" ? "#fef3c7" : "#f1f5f9";
           const stroke =
             n.status === "verified" ? "#16a34a" : n.status === "pending" ? "#d97706" : "#94a3b8";
-          return `<g>
+          return `<g data-node="${esc(n.id)}" style="cursor:pointer">
             <rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5" />
             <text x="${p.x + 10}" y="${p.y + 22}" font-size="12" font-weight="600" fill="#182230">${esc(n.id)}</text>
             <text x="${p.x + 10}" y="${p.y + 40}" font-size="11" fill="#475569">${esc(n.status)} · ${n.cases.length} 用例</text>
@@ -487,7 +649,7 @@ function renderGraph(graph) {
         <tbody>${nodes
           .map(
             (n) => `<tr>
-              <td><code>${esc(n.id)}</code></td>
+              <td><button class="btn" data-node="${esc(n.id)}">${esc(n.id)}</button></td>
               <td>${statusPill(n.status)}${n.has_failure_flag ? ' <span class="pill pill-red">含失败标记</span>' : ""}</td>
               <td>${n.registered ? "是" : "候选"}</td>
               <td>${n.cases.length}</td>
@@ -552,7 +714,25 @@ async function loadAllData() {
     renderOverview(overview);
     renderRunsTable(runsData.runs ?? []);
     renderCasesTable(casesData.cases ?? []);
+    const requirements = casesData.requirements;
+    const designed = new Set(state.cases.filter(c => c.status === "active").map(c => JSON.stringify([c.project,c.requirement])));
+    const gaps = requirements.filter(r => !designed.has(JSON.stringify([r.project,r.id])));
+    byId("requirements").innerHTML = requirements.length
+      ? `<details><summary>需求设计覆盖 · ${requirements.length - gaps.length} / ${requirements.length} 项已有用例 · ${gaps.length} 项待补充</summary>
+        <ul>${gaps.map(r => `<li>${esc(r.project)} · ${esc(r.id)} · ${esc(r.title)} · ${esc(r.source)}</li>`).join("")}</ul></details>`
+      : '<span class="muted">需求覆盖未知 · 添加 meta/requirements.yaml 后查看缺口</span>';
+    if (overview.mode === "local") {
+      const nodes = new Map(graphData.nodes.map(n => [n.id, { ...n, cases: [] }]));
+      for (const c of state.cases) {
+        if (c.status !== "active") continue;
+        const node = nodes.get(c.node) ?? { id:c.node, project:c.project, status:"pending", registered:false, cases:[] };
+        node.cases.push(c);
+        nodes.set(c.node, node);
+      }
+      graphData.nodes = [...nodes.values()];
+    }
     renderGraph(graphData);
+    if (state.activeTab === "rerun") await refreshJobs();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     showBanner(`数据加载失败：${msg}`);
@@ -561,6 +741,8 @@ async function loadAllData() {
 
 function switchTab(tabName) {
   state.activeTab = tabName;
+  if (tabName === "rerun") void refreshJobs().catch(e => showBanner(e.message));
+  if (tabName === "runs") void apiGet("/api/runs").then(d => renderRunsTable(d.runs)).catch(e => showBanner(e.message));
   doc.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-tab") === tabName);
   });
@@ -578,6 +760,7 @@ function setupEvents() {
   });
 
   doc.getElementById("refresh-btn")?.addEventListener("click", () => {
+    if (!byId("headless").disabled) void setupBrowserMode();
     void loadAllData();
   });
 
@@ -585,12 +768,7 @@ function setupEvents() {
     renderRunsTable(state.runs);
   });
 
-  ["cases-filter-project", "cases-filter-method", "cases-filter-status"].forEach((id) => {
-    doc.getElementById(id)?.addEventListener("change", () => {
-      renderCasesTable(state.cases);
-    });
-  });
-
+  setupCatalog();
   doc.getElementById("graph-filter-project")?.addEventListener("change", () => {
     if (state.graph) renderGraph(state.graph);
   });
@@ -621,49 +799,8 @@ function setupEvents() {
     }
   });
 
-  doc.getElementById("rerun-form")?.addEventListener("submit", async (evt) => {
-    evt.preventDefault();
-    const projectInput = doc.getElementById("rerun-project");
-    const casesInput = doc.getElementById("rerun-cases");
-    const reqInput = doc.getElementById("rerun-requester");
-    const feedback = doc.getElementById("rerun-feedback");
-
-    const project = projectInput.value.trim();
-    const rawCases = casesInput.value.trim();
-    const requestedBy = reqInput.value.trim();
-    const caseIds =
-      rawCases === "all"
-        ? "all"
-        : rawCases
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-
-    feedback.classList.remove("hidden", "error");
-    feedback.textContent = "正在提交手工重跑请求...";
-
-    try {
-      const res = await globalThis.fetch("/api/rerun", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          project,
-          case_ids: caseIds,
-          ...(requestedBy ? { requested_by: requestedBy } : {}),
-        }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        throw new Error(payload.error ?? `HTTP ${res.status}`);
-      }
-      feedback.textContent = `已受理（${payload.mode}）：${payload.message}${payload.queue_file ? ` [${payload.queue_file}]` : ""}`;
-      void loadAllData();
-    } catch (err) {
-      feedback.classList.add("error");
-      feedback.textContent = `重跑触发失败：${err instanceof Error ? err.message : String(err)}`;
-    }
-  });
 }
 
 setupEvents();
+void setupBrowserMode();
 void loadAllData();

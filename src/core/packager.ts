@@ -1,3 +1,4 @@
+import { caseFiles } from "./catalog.ts";
 import {
   existsSync,
   mkdirSync,
@@ -185,19 +186,16 @@ export function packCases(options: PackOptions): PackResult {
   }
 
   const caseFilter = options.caseIds ? new Set(options.caseIds) : null;
-  const yamlFiles = readdirSync(projectCasesDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && (entry.name.endsWith(".yaml") || entry.name.endsWith(".yml")))
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b));
+  const yamlFiles = caseFiles(projectCasesDir);
+  const seen = new Set<string>();
 
   const zip = new AdmZip();
   const packedCaseIds: string[] = [];
   const allSnippets = new Map<string, CollectedSnippet>();
   let skippedManualCount = 0;
 
-  for (const yamlFile of yamlFiles) {
-    const yamlPath = join(projectCasesDir, yamlFile);
-    const stem = basename(yamlFile).replace(/\.ya?ml$/, "");
+  for (const yamlPath of yamlFiles) {
+    const stem = basename(yamlPath).replace(/\.ya?ml$/, "");
     const rawYaml = readYamlWithFallback<unknown>(yamlPath);
     const caseYaml = assertValid(validateCaseYaml, rawYaml, yamlPath) as CaseYaml;
 
@@ -216,8 +214,10 @@ export function packCases(options: PackOptions): PackResult {
       continue;
     }
 
-    const specByStem = join(projectCasesDir, `${stem}.spec.ts`);
-    const specById = join(projectCasesDir, `${caseYaml.id}.spec.ts`);
+    if (seen.has(caseYaml.id)) throw new Error("Duplicate case: " + caseYaml.id);
+    seen.add(caseYaml.id);
+    const specByStem = join(dirname(yamlPath), `${stem}.spec.ts`);
+    const specById = join(dirname(yamlPath), `${caseYaml.id}.spec.ts`);
     const specPath = existsSync(specByStem) ? specByStem : specById;
     if (!existsSync(specPath)) {
       throw new Error(`Missing Playwright spec file for automated case "${caseYaml.id}": "${specByStem}"`);

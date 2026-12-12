@@ -18,15 +18,16 @@ The exact prefix on this machine is printed in the "本机 Runtime 与约定" bl
 Tester skill, and the rules that override the upstream examples sit at the top of the
 `playwright-cli` skill. Each `--run` + `--role` pair gets:
 
-- **A private browser.** Headless, non-persistent Chromium from the project's
+- **A private browser.** Visible by default, non-persistent Chromium from the project's
   `browser_executable_path` or the build installed for the plugin's Playwright version.
-  Nothing is downloaded; a missing browser is an error, not an install.
+  The workbench saves the headless switch in the local project config. Only new sessions use it.
+  A missing browser is an error.
 - **A private configuration.** Browser, launch options and output directory come from a
   per-task config. Global Playwright CLI configuration and browser-selection environment
   variables are removed before the command runs, so the agent cannot swap the browser,
   profile or launch options from the environment.
 - **A bounded surface.** `attach`, the `open` flags `--browser` / `--profile` /
-  `--persistent` / `--headed` / `--device` / `--mobile` / `--config`, the storage commands
+  `--persistent` / `--headed` / `--headless` / `--device` / `--mobile` / `--config`, the storage commands
   (`state-load`, `state-save`, `cookie-*`, `localstorage-*`, `sessionstorage-*`) and the
   workspace-wide commands (`install`, `install-browser`, `show`, `tray`, `close-all`,
   `kill-all`, `delete-data`) are rejected.

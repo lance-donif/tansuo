@@ -127,17 +127,17 @@ function atLevel(raw: Raw, level: number, variant: number): ClassifyInput {
 const CATEGORIES: readonly FailureCategory[] = ["env_error", "locator_drift", "suspected_bug"];
 
 /** A run with no trigger at all: every trigger the property adds is the only one of its level. */
-const QUIET: Raw = {
+const QUIET = {
   status: "failed", errorName: undefined, picks: [5], failedStepKind: undefined,
   flags: { env: false, crash: false, snippet: false, nav: false, api: false, countZero: false, bodyPassed: false },
   apiStatus: undefined, afterEachError: undefined,
-};
+} satisfies Raw;
 
 propTest("a failed run is classified exactly by its highest triggered level, whatever else is set", property(
   gen.tuple(rawGen, gen.int({ min: 0, max: 6 }), gen.int({ min: 0, max: 5 })),
   ([raw, k, variant]) => {
     const result = classifyFailure(atLevel(raw, k, variant));
-    assert.deepEqual(decision(classifyFailure(atLevel(raw, k, variant))), DECISIONS[k]);
+    assert.deepEqual(decision(result), DECISIONS[k]);
   },
 ).example([[QUIET, 2, 1]]));
 

@@ -36,6 +36,7 @@ export interface CaseYaml {
   requirement: string;
   owner: string;
   priority: CasePriority;
+  flow?: { mode: "ui" | "api" | "mixed"; timeout_ms: number };
   account_role?: string;
   extra_roles?: string[];
   preconditions: string[];
@@ -130,6 +131,7 @@ export interface QueueJson {
   schema_version?: 1;
   project: string;
   case_ids: string[] | "all";
+  workers?: number;
   trigger: RunTrigger;
   requested_at: string;
   requested_by?: string;
@@ -328,6 +330,13 @@ export const caseYamlSchema: SchemaObject = {
     requirement: { type: "string", minLength: 1 },
     owner: { type: "string", minLength: 1 },
     priority: prioritySchema,
+    flow: {
+      type: "object", additionalProperties: false, required: ["mode", "timeout_ms"],
+      properties: {
+        mode: { enum: ["ui", "api", "mixed"] },
+        timeout_ms: { type: "integer", minimum: 100, maximum: 86_400_000 },
+      },
+    },
     account_role: { type: "string", minLength: 1 },
     extra_roles: {
       type: "array", minItems: 1, uniqueItems: true, items: { type: "string", minLength: 1 },
@@ -541,6 +550,7 @@ export const queueJsonSchema: SchemaObject = {
         },
       ],
     },
+    workers: { type: "integer", minimum: 1, maximum: 64 },
     trigger: { type: "string", enum: ["scheduled", "manual"] },
     requested_at: { type: "string", minLength: 1 },
     requested_by: { type: "string" },

@@ -1,6 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
+import { parseDocument } from "yaml";
 import { Ajv, type SchemaObject } from "ajv";
 import { formatAjvErrors } from "./schemas.ts";
-import { readYamlWithFallback, type FallbackReadOptions } from "./yaml-io.ts";
+import { readYamlWithFallback, writeAtomicWithBak, type FallbackReadOptions } from "./yaml-io.ts";
 
 export interface ProjectConfig {
   base_url: string;
@@ -40,6 +42,7 @@ export interface AitestConfig {
   kb_dir: string;
   accounts_file: string;
   account_pool_slice: string;
+  headless: boolean;
   browser_executable_path: string;
   captcha_model_path: string;
   auth_ttl_ms: number;
@@ -62,6 +65,7 @@ export function createDefaultConfig(): AitestConfig {
     kb_dir: "./kb",
     accounts_file: "./accounts.yaml",
     account_pool_slice: "default",
+    headless: false,
     browser_executable_path: "",
     captcha_model_path: "./models/captcha.onnx",
     auth_ttl_ms: 43_200_000,
@@ -119,6 +123,7 @@ export const aitestConfigSchema: SchemaObject = {
     kb_dir: { type: "string", minLength: 1 },
     accounts_file: { type: "string", minLength: 1 },
     account_pool_slice: { type: "string", minLength: 1 },
+    headless: { type: "boolean" },
     browser_executable_path: { type: "string" },
     captcha_model_path: { type: "string" },
     auth_ttl_ms: { type: "integer", minimum: 1 },
@@ -235,6 +240,7 @@ export function resolveConfigDefaults(raw: unknown): AitestConfig {
     kb_dir: raw.kb_dir ?? defaults.kb_dir,
     accounts_file: raw.accounts_file ?? defaults.accounts_file,
     account_pool_slice: raw.account_pool_slice ?? defaults.account_pool_slice,
+    headless: raw.headless ?? defaults.headless,
     browser_executable_path: raw.browser_executable_path ?? defaults.browser_executable_path,
     captcha_model_path: raw.captcha_model_path ?? defaults.captcha_model_path,
     auth_ttl_ms: raw.auth_ttl_ms ?? defaults.auth_ttl_ms,
@@ -276,4 +282,14 @@ export function loadConfig(
 ): AitestConfig {
   const raw = readYamlWithFallback<unknown>(configPath, options);
   return resolveConfigDefaults(raw);
+}
+
+/** Edit the on-disk document, preserving comments and avoiding normalized defaults. */
+export function saveBrowserMode(headless: boolean, path = "./aitest.config.yaml"): void {
+  const source = existsSync(path) ? readFileSync(path, "utf8") : "schema_version: 1\nprojects: {}\n";
+  const doc = parseDocument(source);
+  if (doc.errors.length) throw doc.errors[0];
+  doc.set("headless", headless);
+  resolveConfigDefaults(doc.toJS());
+  writeAtomicWithBak(path, doc.toString(), 0o600);
 }

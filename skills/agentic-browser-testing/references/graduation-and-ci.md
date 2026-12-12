@@ -89,25 +89,3 @@ The earlier `node scripts/run-agent-goal.mjs` example was an adopter-written pla
 that runner is not supplied here. Do not copy it into a workflow and expect a model to run.
 Use your actual installed host adapter, or keep the deterministic application checks from
 `playwright-automation` as the CI gate until that adapter exists.
-
-## Canvas / vision fallback (scoped last resort)
-
-When the target is a `<canvas>` app (chart editor, WebGL, Figma-like) there is **no
-accessibility tree**, so `browser_snapshot` returns nothing actionable. `browser_snapshot`
-will NOT "work fine" on a canvas.
-
-Preferred fix: **instrument the canvas** — add ARIA roles / accessible names / an offscreen
-DOM mirror so the snapshot model can drive it like any other widget. This keeps the whole
-suite snapshot-first.
-
-Escape hatch when you cannot change the app: enable vision **only for that flow**.
-
-```jsonc
-// scoped MCP config for the canvas suite ONLY
-{ "args": ["@playwright/mcp@latest", "--headless", "--caps=vision"] }
-```
-
-`--caps=vision` unlocks `browser_mouse_click_xy { x, y }` (viewport-relative coordinates).
-Use it as the documented last resort for the canvas region only. Do NOT switch the whole
-suite to coordinates, do NOT disable the accessibility tree globally, and do NOT abandon
-agentic testing — fence the pixel interaction to the one element that needs it.

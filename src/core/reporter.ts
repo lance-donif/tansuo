@@ -1,3 +1,4 @@
+import { caseKey } from "./identity.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ResolvedDefectMeta } from "./overrides.ts";
@@ -130,7 +131,7 @@ function buildReportMarkdown(
     lines.push("无待确认项。");
   } else {
     for (const c of pendingItems) {
-      const cycleId = getCycleStartRunId(c.case_id, summary.run_id, options?.cycleStartRunIds);
+      const cycleId = getCycleStartRunId(caseKey(c.project, c.case_id), summary.run_id, options?.cycleStartRunIds);
       const snippets = c.snippets_used && c.snippets_used.length > 0 ? c.snippets_used.join(", ") : "无";
       const flags: string[] = [];
       if (!c.approved) flags.push("预期未确认");
@@ -146,7 +147,7 @@ function buildReportMarkdown(
     lines.push("本次运行无失败用例。");
   } else {
     for (const c of failedCases) {
-      const cycleId = getCycleStartRunId(c.case_id, summary.run_id, options?.cycleStartRunIds);
+      const cycleId = getCycleStartRunId(caseKey(c.project, c.case_id), summary.run_id, options?.cycleStartRunIds);
       const label = formatCategoryLabel(c.category, c.needs_confirm);
       const unconfirmedTag = c.approved ? "" : " [预期未确认]";
       const snippets = c.snippets_used && c.snippets_used.length > 0 ? c.snippets_used.join(", ") : "无";
@@ -183,10 +184,10 @@ function renderBugEntry(
   caseYaml: CaseYaml | undefined,
   options?: WriteRunArtifactsOptions,
 ): string[] {
-  const cycleId = getCycleStartRunId(c.case_id, summary.run_id, options?.cycleStartRunIds);
+  const cycleId = getCycleStartRunId(caseKey(c.project, c.case_id), summary.run_id, options?.cycleStartRunIds);
   const resolved = options?.resolvedDefects?.find(
     (d) =>
-      d.case_id === c.case_id &&
+      d.project === c.project && d.case_id === c.case_id &&
       d.assert_hash === c.assert_hash &&
       d.cycle_start_run_id === cycleId,
   );
@@ -248,7 +249,7 @@ function buildBugsMarkdown(
     lines.push("无。", "");
   } else {
     for (const c of directBugs) {
-      lines.push(...renderBugEntry(c, summary, getCaseFromMap(casesMap, c.case_id), options));
+      lines.push(...renderBugEntry(c, summary, getCaseFromMap(casesMap, caseKey(c.project, c.case_id)), options));
     }
   }
 
@@ -257,7 +258,7 @@ function buildBugsMarkdown(
     lines.push("无。", "");
   } else {
     for (const c of confirmBugs) {
-      lines.push(...renderBugEntry(c, summary, getCaseFromMap(casesMap, c.case_id), options));
+      lines.push(...renderBugEntry(c, summary, getCaseFromMap(casesMap, caseKey(c.project, c.case_id)), options));
     }
   }
 

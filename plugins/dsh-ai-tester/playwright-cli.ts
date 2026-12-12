@@ -24,7 +24,7 @@ const BLOCKED_COMMANDS: Record<string, string> = {
   "delete-data": "deletes session data",
 };
 const STORAGE_COMMAND = /^(?:cookie|localstorage|sessionstorage)-/;
-const OPEN_FLAGS = new Set(["--config", "--browser", "--profile", "--persistent", "--headed", "--device", "--mobile"]);
+const OPEN_FLAGS = new Set(["--config", "--browser", "--profile", "--persistent", "--headed", "--headless", "--device", "--mobile"]);
 
 class LauncherError extends Error {}
 
@@ -43,6 +43,7 @@ export interface LaunchInput {
   env: NodeJS.ProcessEnv;
   pinned: PinnedPlaywright;
   browserPath: string;
+  headless: boolean;
   tmpRoot?: string;
 }
 
@@ -166,7 +167,7 @@ export function planLaunch(input: LaunchInput): LaunchPlan {
       browser: {
         browserName: "chromium",
         isolated: true,
-        launchOptions: { headless: true, executablePath: input.browserPath },
+        launchOptions: { headless: input.headless, executablePath: input.browserPath },
       },
       outputDir,
       filePaths: "absolute",
@@ -200,9 +201,11 @@ export function runLauncher(
   } catch (cause) {
     throw new LauncherError(`Playwright CLI was not found next to the ai-tester plugin: ${describe(cause)} Reinstall the plugin.`);
   }
+  const config = loadWorkspaceConfig(io.cwd);
   const plan = planLaunch({
+    headless: config.headless,
     argv, cwd: io.cwd, env: io.env, pinned, tmpRoot: io.tmpRoot,
-    browserPath: resolveBrowserExecutable(loadWorkspaceConfig(io.cwd), io.cwd, pinned.version),
+    browserPath: resolveBrowserExecutable(config, io.cwd, pinned.version),
   });
   if (plan.command === "open") process.stderr.write(`[aitest] session ${plan.session}; output ${plan.outputDir}\n`);
   const result = spawnSync(process.execPath, plan.args, { cwd: io.cwd, env: plan.env, stdio: "inherit" });

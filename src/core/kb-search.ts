@@ -1,5 +1,6 @@
+import { caseFiles } from "./catalog.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import MiniSearch from "minisearch";
 import { parse as parseYaml } from "yaml";
 
@@ -256,8 +257,8 @@ function loadCases(kbDir: string, project: string, options: KbSearchOptions): Kb
     }
   }
   const dir = join(options.casesDir ?? join(dirname(resolve(kbDir)), "cases"), project);
-  for (const file of [...listFiles(dir, ".yaml"), ...listFiles(dir, ".yml")]) {
-    const path = join(dir, file);
+  for (const path of caseFiles(dir)) {
+    const file = relative(dir, path);
     const entry = readCaseIndexEntry(path);
     if (entry) {
       const shared = items.get(entry.case_id)?.entry;

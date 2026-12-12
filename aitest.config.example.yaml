@@ -10,6 +10,7 @@ library_dir: "./library"                 # 仅执行端使用
 kb_dir: "./kb"                           # 本地知识库目录
 accounts_file: "./accounts.yaml"
 account_pool_slice: "default"            # 本机使用的账号段名
+headless: false                        # 默认显示浏览器窗口，工作台可切换
 browser_executable_path: ""              # 可选，备用系统浏览器路径
 captcha_model_path: "./models/captcha.onnx"
 auth_ttl_ms: 43200000                    # 登录态快照有效期（12 小时）

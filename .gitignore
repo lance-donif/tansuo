@@ -16,6 +16,7 @@ test-results/
 
 # Local machine configs (keep *.example.yaml)
 aitest.config.yaml
+aitest.config.yaml.bak
 accounts.yaml
 
 # OS junk

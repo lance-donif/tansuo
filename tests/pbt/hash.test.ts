@@ -141,8 +141,6 @@ const trivia = (kind: Gap, choice: number): string => {
   if (kind === "mandatory") return TRIVIA[choice === 0 ? 1 : choice];
   return kind === "inline" ? INLINE[choice % INLINE.length] : TRIVIA[choice];
 };
-const separated = (kind: Gap, choice: number): boolean =>
-  kind === "mandatory" || (kind === "inline" ? choice % INLINE.length > 0 : choice > 0);
 
 function render(tokens: readonly string[], laid: readonly number[]): string {
   const body = tokens.map((token, i) => trivia(gapKind(tokens, i), laid[i]) + token);
@@ -279,10 +277,10 @@ propTest("the order of extra roles never changes the content hash, a different r
     const split = shift % roles.length;
     const base = makeCase({ id: "c0", project: "crm", extra_roles: [...roles] });
     const rotated = [...roles.slice(split), ...roles.slice(0, split)];
-    assert.equal(computeContentHash({ ...base, extra_roles: rotated }), computeContentHash(base));
+    assert.equal(computeContentHash({ ...base, extra_roles: rotated }, ""), computeContentHash(base, ""));
     const outsider = ROLES.find(role => !roles.includes(role));
     const changed = outsider ? [...roles, outsider] : roles.slice(0, -1);
-    assert.notEqual(computeContentHash({ ...base, extra_roles: changed }), computeContentHash(base), "another role set is another case");
+    assert.notEqual(computeContentHash({ ...base, extra_roles: changed }, ""), computeContentHash(base, ""), "another role set is another case");
   },
 ));
 

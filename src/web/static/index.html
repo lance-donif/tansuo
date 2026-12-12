@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Tester · 自动化测试质量看板</title>
+  <title>AI Tester · 测试工作台</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -12,18 +12,22 @@
       <div class="brand">
         <span class="brand-badge">AI Tester</span>
         <div>
-          <h1>测试质量与执行看板</h1>
+          <h1>测试工作台</h1>
           <p id="mode-subtitle" class="subtitle">只读质量证据 · 定时全库口径</p>
         </div>
       </div>
       <nav class="tabs" aria-label="主导航">
-        <button class="tab-btn active" data-tab="overview">质量看板</button>
-        <button class="tab-btn" data-tab="runs">运行记录</button>
-        <button class="tab-btn" data-tab="cases">用例库</button>
+        <button class="tab-btn" data-tab="overview">质量看板</button>
+        <button class="tab-btn" data-tab="runs">测试报告</button>
+        <button class="tab-btn active" data-tab="cases">用例库</button>
         <button class="tab-btn" data-tab="graph">业务图</button>
-        <button class="tab-btn" data-tab="rerun">手工重跑</button>
+        <button class="tab-btn" data-tab="rerun">执行中心</button>
       </nav>
       <div class="topbar-actions">
+        <label class="browser-mode" title="影响新启动的 AI 对话探索和本机回放。已打开的窗口保持原模式。">
+          <input id="headless" type="checkbox" role="switch" aria-label="无头模式" aria-describedby="browser-status" disabled />
+          <span>无头模式<small id="browser-status" role="status">正在读取设置</small></span>
+        </label>
         <button id="refresh-btn" class="btn btn-secondary" type="button">刷新数据</button>
       </div>
     </div>
@@ -33,13 +37,14 @@
     <div id="status-banner" class="banner hidden" role="status"></div>
 
     <!-- Tab 1: Overview (CUJ 3) -->
-    <section id="tab-overview" class="tab-panel active">
+    <section id="tab-overview" class="tab-panel">
       <div class="scope-note">
         <strong>统计口径说明：</strong>首屏核心指标仅统计 <code>run_type: "full"</code> 且
         <code>trigger: "scheduled"</code>、<code>run_status: "completed"</code> 的定时全库回放；
-        未确认用例与失败用例均保留在分母中；所有手动重跑（<code>rerun / manual</code>）在「手工重跑」页签单独展示。
+        未确认用例与失败用例均保留在分母中；所有手动重跑（<code>rerun / manual</code>）在「执行中心」页签单独展示。
       </div>
 
+      <article class="card" id="requirements"></article>
       <div class="kpi-grid">
         <article class="card kpi-card">
           <div class="kpi-label">最近定时全库通过率</div>
@@ -132,35 +137,29 @@
           <h2 id="run-detail-title">运行详情</h2>
           <div id="run-detail-links" class="inline-actions"></div>
         </div>
+        <div id="run-coverage"></div>
         <div id="run-detail-cases" class="table-wrap"></div>
         <div id="run-detail-docs" class="docs-grid"></div>
       </div>
     </section>
 
     <!-- Tab 3: Cases Catalog -->
-    <section id="tab-cases" class="tab-panel">
-      <div class="card">
-        <div class="card-header">
-          <h2>用例库总览</h2>
-          <div class="filters">
-            <select id="cases-filter-project" aria-label="按项目筛选">
-              <option value="">全部项目</option>
-            </select>
-            <select id="cases-filter-method" aria-label="按设计方法筛选">
-              <option value="">全部方法</option>
-              <option value="crud">crud</option>
-              <option value="boundary">boundary</option>
-              <option value="pairwise">pairwise</option>
-              <option value="state">state</option>
-            </select>
-            <select id="cases-filter-status" aria-label="按生命周期筛选">
-              <option value="">全部状态</option>
-              <option value="active">active</option>
-              <option value="archived">archived</option>
-            </select>
+    <section id="tab-cases" class="tab-panel active">
+      <div class="workspace">
+        <aside class="card catalog"><h2>业务目录</h2><div id="folders"></div></aside>
+        <article class="card suite">
+          <div class="tools"><h2 id="case-path">全部用例</h2>
+            <input type="search" id="case-search" aria-label="搜索用例" placeholder="搜索编号、标题、节点或需求">
+            <select id="case-mode" aria-label="执行方式"><option value="">全部方式</option><option value="ui">UI</option><option value="api">API</option><option value="mixed">混合</option></select>
           </div>
-        </div>
-        <div id="cases-table" class="table-wrap"></div>
+          <div class="tools actionbar">
+            <strong id="selection">已选 0 条</strong><button class="btn" id="clear-picked">清空</button>
+            <label>并发上限 <input id="workers" type="number" value="4" min="1" max="64" required></label>
+            <button class="btn btn-primary" id="run-picked" disabled>▶ 回放选中</button>
+          </div>
+          <div id="cases-table" class="table-wrap"></div>
+          <div class="tools pager"><span id="case-count"></span><button class="btn" id="prev">上一页</button><button class="btn" id="next">下一页</button></div>
+        </article>
       </div>
     </section>
 
@@ -202,31 +201,11 @@
         <code>run_type: "rerun", trigger: "manual"</code>，仅在此页签单独展示，不计入首屏定时全库指标与 30 次保留窗口。
       </div>
 
-      <div class="grid-2">
-        <article class="card">
-          <div class="card-header">
-            <h2>触发无 AI 手工重跑</h2>
-          </div>
-          <form id="rerun-form" class="form-stack">
-            <label>
-              <span>目标项目（project 或 all）</span>
-              <input id="rerun-project" type="text" value="all" required placeholder="例如 crm 或 all" />
-            </label>
-            <label>
-              <span>用例 ID（填 all 或逗号分隔多个 case_id）</span>
-              <input id="rerun-cases" type="text" value="all" required placeholder="all 或 crm-order-001,crm-order-002" />
-            </label>
-            <label>
-              <span>发起人（可选）</span>
-              <input id="rerun-requester" type="text" placeholder="例如 zhangsan" />
-            </label>
-            <div>
-              <button id="rerun-submit-btn" class="btn btn-primary" type="submit">触发重跑</button>
-            </div>
-          </form>
-          <div id="rerun-feedback" class="feedback hidden"></div>
-        </article>
-
+      <article class="card"><h2>回放任务</h2>
+        <p class="muted">并发受可用账号限制。暂停、停止和进度更新在批次边界生效，进行中的操作会完成。</p>
+        <div id="jobs" aria-live="polite"></div>
+      </article>
+      <div>
         <article class="card">
           <div class="card-header">
             <h2>手工重跑记录（独立展示）</h2>

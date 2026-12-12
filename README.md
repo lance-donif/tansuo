@@ -1,45 +1,44 @@
-# tansuo
+# tansuo · AI 测试工作台
 
-AI 测试员（AI Tester）工程与设计方案仓库。
+在本地整理需求、探索业务流程、保存 YAML 用例，并通过 Playwright 回放 UI、接口和混合流程。默认使用文件存储。测试设计可以使用宿主模型，手动回放不需要测试侧模型。
 
-## 文档索引
+## 开发与运行
 
-*   [AI 测试员（AI Tester）设计文档](docs/designs/ai-tester.md)
-*   [AI 测试员概念简报](docs/designs/concepts_brief.md)
-*   [设计文档目录](docs/designs/SITEMAP.md)
+使用 Node.js 24.15+（24.x）或 26.13.1+、pnpm 11。Bun 随开发依赖安装，供 Tear 模型测试使用。Linux CPU 环境可以设置 `ONNXRUNTIME_NODE_INSTALL=skip` 跳过可选 CUDA 下载。
 
-## System Overview
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+node dist/cli/index.js --help
+node dist/cli/index.js serve --mode local
+```
 
-`tansuo` 实现 AI 测试员（AI Tester）的本地与内网闭环系统：研发/测试/产品在本地借助 9 项技能驱动 Playwright MCP 与 `aitest` CLI 完成用例生成、确定性执行、三产物输出（Excel/`report.md`/`bugs.md`）及人工终端确认；确认后的用例连同传递 `#snippets/` 与可选知识库增量 `kb_delta/` 打包投递至共享目录，由无外网内网执行端 `aitest poll` 经 4 步门禁入库与定时全库回放，并通过同一套 `aitest serve` 质量看板展示只读指标与业务拓扑图（详情见 [ai-tester.md](docs/designs/ai-tester.md)）。
+从工作区根目录启动。默认只监听本机 3780 端口。DSH 的 Cordis 入口在宿主提供 WebView 时注册工作台并使用独立的本机端口。无 WebView 的宿主可使用上面的命令启动同一页面。只回放可信的本地脚本。
 
-## Local Interface & Invariants
+按 [配置示例](aitest.config.example.yaml) 和 [账号示例](accounts.example.yaml) 创建本机配置，填入测试项目和授权的测试账号。没有登录前置的项目省略 auth_snippets。指定已安装的 Chromium 路径，或运行 `pnpm exec playwright install chromium`。运行 `node dist/cli/index.js doctor` 验证浏览器、ONNX 和并发片段隔离。
 
-*   [`tsdown.config.ts`](./tsdown.config.ts#L1-L34)：构建清单配置，定义 6 个 ESM 构建入口（`cli/index`、`core/snippets-hook`、`fixtures/index`、`web/server`、`plugins/dsh-ai-tester/index`、`plugins/dsh-ai-tester/hive`），输出至 `dist`（`platform: "node"`、`target: "node24"`、`dts: false`）。
-*   [`cordis.patch.yml`](./cordis.patch.yml) 与 [`package.json`](./package.json)：声明 DSH 组合包清单（`dsh.bundle.patch: "./cordis.patch.yml"`、`engines.dsh: ">=0.1.0-0 <1.0.0"`、`main`/`exports` 指向编译后的 `dist/plugins/dsh-ai-tester/index.js`）。
-*   **Invariants**：运行时原生/重型依赖（`@playwright/test`、`playwright`、`playwright-core`、`onnxruntime-node`、`exceljs`、`yaml`、`minisearch`、`adm-zip`、`ajv`、`typescript`）全部配置在 `deps.neverBundle` 中，不内联打入 `dist/` chunk。
-*   **Side Effects**：执行 `tsdown` 构建时因 `clean: true` 会清空并重建 `dist/` 目录。
+## 浏览器窗口
 
-## Subdirectories & System Boundaries
+默认有头。插件工作台顶部的「无头模式」开关会保存到当前项目本机的 `aitest.config.yaml`（默认 `headless: false`）。AI 对话探索、工作台和命令行回放、登录预热及 doctor 共用此设置。新会话生效，已启动的窗口不变。纯接口流程无需打开页面。共享执行端使用自己机器的配置。
 
-*   [src](./src/README.md) — TypeScript 源码根目录，包含 `cli`（命令行入口与 10 个子命令）、`core`（领域模型、校验、队列、知识库与业务图内核）、`fixtures`（`assertStep`/`WeakSet`/`onnxruntime-node`/`nav-tracker`）与 `web`（`node:http` 看板与只读 API）。
-*   [plugins](./plugins/README.md) — 外部宿主插件适配层，包含锁定精确宿主版本的 DeepSeek Harness（DSH）薄壳插件 `dsh-ai-tester`。
-*   [scripts](./scripts/README.md) — 离线分发包组装脚本（`build-bundle.mjs`）与 `doctor` 自检夹具目录（`doctor-fixture`）。
-*   [skills](./skills/README.md) — 9 项扁平化技能包目录（含 2 个带代码技能包契约与 7 个纯 Markdown 规范 `SKILL.md`）。
+没有桌面的执行机请显式配置 `headless: true`，或使用虚拟显示器。工具不会自动切换为无头模式。
 
-## Global Invariants
+## 从一次测试开始
 
-*   **单向真源与断言防线**：测试用例唯一真源为 `cases/<project>/<case_id>.yaml`；预期值仅存于 YAML，[`src/core/checker.ts`](./src/core/checker.ts) 与 [`src/fixtures/assert-step.ts`](./src/fixtures/assert-step.ts) 联合禁止字面量断言与伪造 `APIResponse`，且人工确认 `aitest approve` 强制交互式 TTY。
-*   **回放零模型与离线可打包**：确定性回放与内网轮询路径禁止导入/调用任何大模型 SDK（本地离线 ONNX 验证码识别除外）；`tsdown` 产物配合 `scripts/build-bundle.mjs` 组装平台离线包。
-*   **单点写入与 `.bak` 容错**：共享目录严禁使用 SQLite；知识库、治理、改判与节点注册均以纯文本文件 + `.tmp`/`.bak` 原子机制维护，并由 `aitest poll` 持 `poll.lock` 单点合入。
-*   **全库指标隔离**：看板首屏核心 KPI 与缺陷周期仅统计 `run_type === 'full' && trigger === 'scheduled' && run_status === 'completed'` 批次；手工重跑单独展示。
+1. 入口技能 [ai-tester](skills/ai-tester/SKILL.md) 根据任务选择其余 11 项技能。可提供整批需求资料，也可只测试指定模块。没有独立需求清单时，系统无法计算整个产品的需求覆盖率。
+2. 依据 [Flow 示例](docs/designs/ai-tester.md) 编写同名 YAML 和 spec 草稿。执行 `node dist/cli/index.js save drafts/C01.yaml`，文件按项目和点分节点归档，重复编号会被拒绝。已有用例直接编辑原文件。
+3. 工作台的「用例库」支持展开目录、搜索、勾选和设置并发上限。也可执行 `node dist/cli/index.js run --project demo --cases C01,C02 --workers 2`。每条流程内部有序，批内并发受账号数量限制。
+4. 在「执行中心」查看进度，在「测试报告」读取详情和下载 Excel。在「业务图」点击节点进入对应目录。结果保存在 `out/<run_id>/`，包含 summary.json、report.md、bugs.md、Excel 以及失败证据。
+5. 共享交付时由人工在终端执行 approve 确认预期，之后用 pack 打包。内网执行端通过 poll 接收入库，poll --full 执行全库回放。手工回放与定时全库指标分开。
 
-## Global Side Effects
+## 验证
 
-*   **本地与共享目录读写**：CLI 命令与 `core` 模块在配置目录下读写 `cases/`、`approvals/`、`kb/`、`out/` 及共享目录下的 `incoming/`、`processing/`、`queue/`、`done/`、`library/`、`meta/`、`results/` 与 `poll.lock`。
-*   **子进程、网络与硬件/系统边界**：`run`/`poll`/`doctor` 拉起 Playwright 子进程并监听临时本地端口；`serve` 启动 `node:http` 看板监听；仅当 `ai.enabled = true` 时 `ai-diagnose.ts` 向配置的 OpenAI 兼容端点发起受限诊断请求；DSH 插件向宿主注册技能目录、可选 WebView 与 Hive 探索桥接。
+| 命令 | 验证范围 |
+|---|---|
+| `pnpm run lint` | Oxlint 和 TypeScript |
+| `pnpm test` | Node 单元测试及 Tear 属性测试 |
+| `pnpm run test:tear` | Bun 宿主的 Tear 模型测试，每项 200 轮 |
+| `pnpm run test:all` | 以上两类测试 |
+| `pnpm run test:workbench` | 构建后用模拟 Cordis 宿主、真实 Chromium、临时工作区及回环站点检查完整回放。可通过 CHROMIUM_PATH 指定浏览器 |
 
-## System Verification
-
-*   Run: `pnpm run lint`
-*   Run: `pnpm run build`
-*   Run: `pnpm test`
+参阅 [设计索引](docs/designs/SITEMAP.md)、[技能目录](skills/README.md)、[测试清单](egm_lite_checklist.md)。

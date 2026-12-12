@@ -345,6 +345,7 @@ export async function runPollCommand(args: string[], configPath: string): Promis
         await executeCasesPipeline({
           config,
           cases: selected,
+          workers: task.workers,
           runType: "rerun",
           trigger: task.trigger,
           outDir: join(paths.runsDir, runId),

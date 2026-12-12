@@ -65,6 +65,8 @@ export interface CordisSkillsService {
 }
 
 export interface CordisContext {
+  ui?: DshUiHost;
+  on?(event: "dispose", fn: () => Promise<void>): unknown;
   skills: CordisSkillsService;
   logger?: {
     warn(message: string): void;
@@ -197,7 +199,7 @@ export const inject = ["skills"] as const;
  * Registers all flat `<kebab-case>/SKILL.md` directories under `skills/` and the official
  * `playwright-cli` skill of the pinned Playwright into `ctx.skills`.
  */
-export function apply(ctx: CordisContext): void {
+export async function apply(ctx: CordisContext): Promise<void> {
   const skillsDir = resolveDefaultSkillsDir();
   if (!existsSync(skillsDir)) {
     ctx.logger?.warn(`[ai-tester] Skills directory not found: ${skillsDir}`);
@@ -337,6 +339,20 @@ export function apply(ctx: CordisContext): void {
       return { ...summary, content };
     },
   }));
+
+  if (ctx.ui?.registerWebView) {
+    const { startServeServer } = await import("../../src/web/server.ts");
+    const config = loadPluginAitestConfig();
+    const handle = await startServeServer({ ...config, serve: { host: "127.0.0.1", port: 0 } });
+    handle.server.unref();
+    try {
+      ctx.on?.("dispose", () => handle.close());
+      ctx.ui.registerWebView({ id: "ai-tester-dashboard", title: "AI 测试工作台", url: handle.url });
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  }
 }
 
 /** Rules that override the upstream examples wherever they conflict with AI Tester exploration. */
@@ -347,7 +363,7 @@ function invocationRules(prefix: string): string {
     `- 命令前缀：下文示例里的 \`playwright-cli\` 一律写成 \`${prefix} --run <run-id> --role <role>\`；不要使用全局命令、\`npx\` 或任何安装命令。`,
     "- 会话：每个探索任务开始时生成新的 run id（小写字母、数字、连字符，不超过 32 位），之后每条命令都带相同的 `--run` 和 `--role`；A/B 验权用两个不同的 `--role`，并分别在各自会话里确认登录身份。",
     "- 收尾：成功或失败都调用 `close`，只关闭自己 `--run` 与 `--role` 的会话；闲置 5 分钟的会话会被自动关闭。",
-    "- 浏览器：只用项目 `aitest.config.yaml` 的 `browser_executable_path` 或已为插件所用 Playwright 版本安装的 Chromium，无头、非持久；`attach`、`--browser`、`--profile`、`--persistent`、`--headed`、`--device`、`--mobile`、`--config` 会被启动器拒绝。",
+    "- 浏览器：只用项目 `aitest.config.yaml` 的 `browser_executable_path` 或已为插件所用 Playwright 版本安装的 Chromium，默认显示窗口，遵循工作台的无头模式设置，使用非持久会话；`attach`、`--browser`、`--profile`、`--persistent`、`--headed`、`--headless`、`--device`、`--mobile`、`--config` 会被启动器拒绝。",
     "- 禁用命令：`state-load`、`state-save`、`cookie-*`、`localstorage-*`、`sessionstorage-*` 会读取或导出登录态；`install`、`install-browser`、`show`、`tray`、`close-all`、`kill-all`、`delete-data` 不属于探索流程。",
     "- 输出：快照与截图落在任务临时目录，`--filename` 只接受该目录内的绝对路径，通常直接省略；不要把原始探索产物写进项目、用例包、报告或知识库。",
     "- 请求证据：`request-body` 与 `response-body` 只用于明确的合成测试数据；真实登录只保留路由、方法、状态码和非敏感测试标识，字段形状以授权的接口契约为准。",

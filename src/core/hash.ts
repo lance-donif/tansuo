@@ -157,6 +157,7 @@ export function computeAssertHash(caseYaml: CaseYaml, specSource: string): strin
 
   return sha256Hex({
     steps: normalizedSteps,
+    flow: caseYaml.flow,
     expected: normalizeExpected(caseYaml),
     assertBlocks,
   });
@@ -216,6 +217,7 @@ export function computeContentHash(
     preconditions: caseYaml.preconditions,
     pict: caseYaml.pict ?? null,
     steps: caseYaml.steps,
+    flow: caseYaml.flow,
     expected: normalizeExpected(caseYaml),
     spec: normalizeScript(specSource),
     snippets: normalizeSnippetsList(transitiveSnippets),

@@ -1,3 +1,4 @@
+import { isScheduledFull } from "../../core/identity.ts";
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createDefaultConfig, loadConfig, type AitestConfig } from "../../core/config.ts";
@@ -53,7 +54,7 @@ export function loadFullSummariesFromDir(runsDir: string): SummaryJson[] {
     }
     try {
       const raw = readJson<unknown>(summaryPath);
-      if (validateSummaryJson(raw) && raw.run_type === "full") {
+      if (validateSummaryJson(raw) && isScheduledFull(raw)) {
         summaries.push(raw);
       }
     } catch {

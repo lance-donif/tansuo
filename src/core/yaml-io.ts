@@ -60,14 +60,14 @@ export function readYamlWithFallback<T = unknown>(
  * Atomically writes text content to `filePath` via a `.tmp` file,
  * backing up any existing file to `.bak` before renaming `.tmp` into place.
  */
-export function writeAtomicWithBak(filePath: string, content: string): void {
+export function writeAtomicWithBak(filePath: string, content: string, mode?: number): void {
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
 
   const tmpPath = getTempPath(filePath);
   const bakPath = getBackupPath(filePath);
 
-  writeFileSync(tmpPath, content, "utf8");
+  writeFileSync(tmpPath, content, { encoding: "utf8", mode });
   try {
     if (existsSync(filePath)) {
       copyFileSync(filePath, bakPath);

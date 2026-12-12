@@ -120,7 +120,7 @@ function resolveWorkerAccount(testInfo: TestInfo): AccountFixture {
     try {
       const list = JSON.parse(listJson) as AccountFixture[];
       if (Array.isArray(list) && list.length > 0) {
-        const picked = list[testInfo.workerIndex % list.length] ?? list[0];
+        const picked = list[testInfo.parallelIndex % list.length] ?? list[0];
         if (picked && typeof picked.user === "string") {
           return Object.freeze({ ...picked });
         }
@@ -330,6 +330,11 @@ export const test = base.extend<AitestFixtures>({
   navTracker: [
     // oxlint-disable-next-line no-empty-pattern
     async ({}, use, testInfo) => {
+      const path = resolveCaseYamlPath(testInfo.file);
+      if (path) {
+        const { flow } = readYamlWithFallback<{flow?: {timeout_ms:number}}>(path);
+        if (flow) testInfo.setTimeout(Math.min(flow.timeout_ms, testInfo.timeout));
+      }
       try {
         await use(navTrackersByTestInfo.get(testInfo));
       } finally {
@@ -365,3 +370,6 @@ export {
   type NavFailedRequest,
   type NavTrackerHandle,
 };
+
+export { flow } from "./flow.ts";
+export type { Reply, TaskStatus, TurnOptions } from "../core/flow.ts";

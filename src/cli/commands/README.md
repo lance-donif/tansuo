@@ -2,7 +2,7 @@
 
 ## Overview
 
-`src/cli/commands` 实现 `aitest` CLI 的 10 个子命令处理器及 Playwright 分批执行与轮询调度管线，作为命令行与核心领域层之间的编排适配层。
+`src/cli/commands` 实现 `aitest` CLI 的子命令处理器及 Playwright 分批执行与轮询调度管线，作为命令行与核心领域层之间的编排适配层。
 
 ## Interface
 
@@ -14,7 +14,9 @@
 - [`pack.ts:runPackCommand`](./pack.ts)：校验并打包项目自动化用例、传递 `#snippets/` 与可选 `kb_delta/` 为 `<submitter>_<ts>.zip`。
 - [`poll.ts:runPollCommand`](./poll.ts)（含重导出 `createDefaultConfig`）：单轮轮询入口，支持崩溃恢复、收包试跑入库、消费 `queue/` 与 `--full` 定时全库回放及 `graph.json` 刷新。
 - [`run.ts:runRunCommand`](./run.ts)、[`run.ts:discoverCasesFromDir`](./run.ts)、[`run.ts:executeCasesPipeline`](./run.ts)、[`run.ts:DiscoveredCase`](./run.ts)、[`run.ts:ExecutePipelineOptions`](./run.ts)、[`run.ts:ExecutePipelineResult`](./run.ts)：发现本地目录或 zip 包用例并按账号分批驱动 Playwright 执行与产出生成。
-- [`serve.ts:runServeCommand`](./serve.ts)：启动内置质量看板 HTTP 服务并接入本地手工重跑回调。
+- [`plan`](./plan.ts) 为指定项目或需求生成测试计划草稿。
+- [`save`](./save.ts) 检查草稿并按项目和节点保存用例。
+- [`serve`](./serve.ts) 启动工作台，支持浏览器设置、本地回放与共享队列。
 - [`sync.ts:runSyncCommand`](./sync.ts)：将共享目录 `meta/kb/` 与 `meta/nodes.yaml` 只读拉取到本地缓存。
 
 ## Invariants
@@ -22,11 +24,11 @@
 - [`approve.ts:runApproveCommand`](./approve.ts) 强制要求 `process.stdin.isTTY && process.stdout.isTTY` 且键入精确 `'yes'`，拒绝批准 `automation: 'manual'` 用例，写入前须通过 `checkCase`。
 - [`check.ts:runCheckCommand`](./check.ts) 开启 `--require-approval` 时缺失审批或 `assert_hash` 不一致必判失败；无用例可查返回退出码 `1`。
 - [`doctor.ts:runDoctorCommand`](./doctor.ts) Linux 下 Chromium 存在 `ldd` `'not found'` 缺库必判失败；`--require-model` 下缺少 `captcha_model_path` 必判失败。
-- [`graph.ts:loadFullSummariesFromDir`](./graph.ts) 仅采集 `run_type === 'full'` 的有效 `summary.json`；`nodes.yaml` 读取支持 `.bak` 回退。
+- [`graph.ts:loadFullSummariesFromDir`](./graph.ts) 仅采集 full、scheduled、completed 的有效 `summary.json`；`nodes.yaml` 读取支持 `.bak` 回退。
 - [`pack.ts:runPackCommand`](./pack.ts) 跳过 `automation: 'manual'` 用例并打印跳过数量，要求所有自动化用例已通过 `checkCase` 与审批校验。
 - [`poll.ts:runPollCommand`](./poll.ts) 必须配置 `shared_dir`；通过 `acquirePollLock(lockPath, run_timeout_ms * 2)` 互斥，锁被存活进程占用时普通模式退出 `0`、`--full` 模式改为向 `queue/` 原子投递定时全库任务；`processing/` 崩溃恢复累计超过 `2` 次记为 `interrupted`。
 - [`run.ts:executeCasesPipeline`](./run.ts) 按 `(project, account_role)` 分批，缺账号或 `base_url` 时标记为 `env_error` 而不阻断其它批次；配置登录片段且导航命中 `login_url_pattern` 时优先重登，否则超时触发单条重试，两条路径均锁定原账号；`afterEach` 清理失败不覆盖主体失败归类；存在 `suspected_bug` 返回退出码 `2`，其余失败或 `aborted` 返回 `1`，全通过返回 `0`。
-- [`serve.ts:runServeCommand`](./serve.ts) 本地重跑回调强制以 `--run-type rerun --trigger manual` 调用 `runRunCommand`。
+- [`serve.ts:runServeCommand`](./serve.ts) 本地重跑通过 ReplayQueue 调用 executeCasesPipeline，固定 rerun/manual。
 - [`sync.ts:runSyncCommand`](./sync.ts) 未配置 `shared_dir` 时按纯本地模式返回 `0`；配置后若共享目录不可达返回 `1`。
 
 ## 会话池与知识检索

@@ -71,7 +71,7 @@ interface RawAiNodeResponse {
   }>;
 }
 
-function stripMarkdownCodeFence(text: string): string {
+export function stripMarkdownCodeFence(text: string): string {
   const trimmed = text.trim();
   const fenceMatch = trimmed.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
   return fenceMatch ? fenceMatch[1].trim() : trimmed;
@@ -102,7 +102,7 @@ function buildNodePrompt(node: string, group: BrokenCaseDiagnoseInput[]): string
   ].join("\n");
 }
 
-function buildChatCompletionsUrl(baseUrl: string): string {
+export function buildChatCompletionsUrl(baseUrl: string): string {
   const trimmed = baseUrl.replace(/\/+$/, "");
   if (trimmed.endsWith("/chat/completions")) {
     return trimmed;

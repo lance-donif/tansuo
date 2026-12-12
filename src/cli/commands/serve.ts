@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { createDefaultConfig, loadConfig } from "../../core/config.ts";
 import { startServeServer } from "../../web/server.ts";
-import { runRunCommand } from "./run.ts";
 
 /**
  * Executes `aitest serve`: starts the built-in HTTP server for the quality dashboard
@@ -64,23 +63,8 @@ export async function runServeCommand(args: string[], configPath: string): Promi
   }
 
   const handle = await startServeServer(config, {
+    configPath,
     mode: modeOverride,
-    onLocalRerun: async (input) => {
-      const runArgs: string[] = [];
-      if (input.project && input.project !== "all") {
-        runArgs.push("--project", input.project);
-      }
-      if (Array.isArray(input.case_ids) && input.case_ids.length > 0) {
-        runArgs.push("--cases", input.case_ids.join(","));
-      }
-      runArgs.push("--run-type", "rerun", "--trigger", "manual");
-      const exitCode = await runRunCommand(runArgs, configPath);
-      return {
-        accepted: true,
-        mode: "local_callback",
-        message: `Local rerun finished with exit code ${exitCode}`,
-      };
-    },
   });
 
   console.log(`[aitest serve] Listening on ${handle.url} (host=${handle.host}, port=${handle.port})`);

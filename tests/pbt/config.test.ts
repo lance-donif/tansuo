@@ -5,7 +5,7 @@ import { createDefaultConfig, parseLoginUrlPattern, resolveConfigDefaults, type 
 
 const LEAVES = {
   results_dir: "./out2", shared_dir: "share", library_dir: "./lib", kb_dir: "./kb2",
-  accounts_file: "./a.yaml", account_pool_slice: "night", browser_executable_path: "C:/browsers/chrome.exe",
+  headless: true, accounts_file: "./a.yaml", account_pool_slice: "night", browser_executable_path: "C:/browsers/chrome.exe",
   captcha_model_path: "./m.onnx", auth_ttl_ms: 1000, run_timeout_ms: 2000, retention_full_runs: 3,
   approvers: ["qa", "dev"],
 } as const;
@@ -23,7 +23,7 @@ const PROJECT = { base_url: "http://crm.local", login_url_pattern: "/login", aut
 function build(bits: readonly boolean[]): Record<string, unknown> {
   const raw: Record<string, unknown> = { schema_version: 1 };
   let i = 0;
-  for (const key of Object.keys(LEAVES)) if (bits[i++]) raw[key] = structuredClone(LEAVES[key]);
+  for (const key of Object.keys(LEAVES) as (keyof typeof LEAVES)[]) if (bits[i++]) raw[key] = structuredClone(LEAVES[key]);
   for (const [section, fields] of Object.entries(SECTIONS)) {
     const chosen = Object.fromEntries(Object.entries(fields).filter(() => bits[i++]));
     if (Object.keys(chosen).length) raw[section] = chosen;
@@ -41,17 +41,17 @@ propTest("a config keeps what it states and fills the rest from the defaults", p
   const defaults = createDefaultConfig();
   const original = structuredClone(raw);
   const resolved = resolveConfigDefaults(raw);
-  for (const key of Object.keys(LEAVES)) {
+  for (const key of Object.keys(LEAVES) as (keyof typeof LEAVES)[]) {
     assert.deepEqual(resolved[key as keyof AitestConfig], key in raw ? LEAVES[key] : defaults[key as keyof AitestConfig], key);
   }
   for (const [section, fields] of Object.entries(SECTIONS)) {
     for (const field of Object.keys(fields)) {
       const stated = (raw[section] as Record<string, unknown> | undefined)?.[field];
-      assert.deepEqual(Reflect.get(resolved[section], field), stated ?? Reflect.get(defaults[section], field), `${section}.${field}`);
+      assert.deepEqual(Reflect.get(resolved[section as keyof typeof SECTIONS], field), stated ?? Reflect.get(defaults[section as keyof typeof SECTIONS], field), `${section}.${field}`);
     }
   }
   const rawCrm = Reflect.get(Reflect.get(raw, "projects") ?? {}, "crm") as Record<string, unknown> | undefined;
-  const crm = Reflect.get(resolved.projects, "crm") as Record<string, unknown> | undefined;
+  const crm = resolved.projects.crm;
   if (rawCrm) {
     assert.equal(crm?.base_url, rawCrm.base_url);
     assert.equal(crm?.login_url_pattern, rawCrm.login_url_pattern);

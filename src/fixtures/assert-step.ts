@@ -1,3 +1,4 @@
+import { keywords } from "../core/flow.ts";
 import { expect, type APIResponse, type Locator, type TestInfo } from "@playwright/test";
 import {
   assertValid,
@@ -234,6 +235,14 @@ async function runUiExpected(
       ? locator.locator(item.target)
       : locator;
   const resolvedValue = substituteTestPrefix(item.value, testPrefix);
+  if (item.matcher === "toContainKeywords") {
+    const words = keywords(resolvedValue);
+    await expect.poll(async () => {
+      const text = await targetLocator.innerText({ timeout: item.timeout_ms ?? 5000 });
+      return words.filter(word => !text.includes(word));
+    }, { timeout: item.timeout_ms ?? 5000, message: "缺少关键词" }).toEqual([]);
+    return;
+  }
   const args = buildMatcherArgs(item.matcher, resolvedValue);
   let matcher = item.matcher;
   if (item.timeout_ms !== undefined) {
@@ -256,6 +265,11 @@ function runValueExpected(
   testPrefix: string,
 ): void {
   const resolvedValue = substituteTestPrefix(item.value, testPrefix);
+  if (item.matcher === "toContainKeywords") {
+    expect(typeof actual).toBe("string");
+    for (const word of keywords(resolvedValue)) expect(actual).toContain(word);
+    return;
+  }
   const { fn, owner } = resolveMatcherTarget(expect(actual), item.matcher);
   const args = buildMatcherArgs(item.matcher, resolvedValue);
   fn.apply(owner, args);

@@ -135,6 +135,7 @@ interface EnsureAuthOptions extends Omit<SnapshotLocation, "accountName"> {
   snippetsDir: string;
   snippetName: string;
   ttlMs: number;
+  headless: boolean;
   browserExecutablePath?: string;
   captchaModelPath?: string;
   invalidateBefore?: number;
@@ -163,7 +164,7 @@ export async function ensureAccountAuthSnapshot(opts: EnsureAuthOptions): Promis
       try {
         const { run } = await import(pathToFileURL(snippetFilePath).href + "?t=" + Date.now());
         if (typeof run !== "function") throw new Error(`${specifier} must export run(ctx).`);
-        const browser = await chromium.launch({ executablePath: opts.browserExecutablePath || undefined });
+        const browser = await chromium.launch({ headless: opts.headless, executablePath: opts.browserExecutablePath || undefined });
         try {
           const context = await browser.newContext({ baseURL: opts.baseUrl });
           const ctx: AuthSnippetContext = {

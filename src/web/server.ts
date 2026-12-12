@@ -1,3 +1,4 @@
+import { ReplayQueue } from "./replay.ts";
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -58,6 +59,8 @@ function resolveStaticDir(explicitDir?: string): string {
     resolve(currentDir, "static"),
     resolve(currentDir, "../web/static"),
     resolve(currentDir, "../../src/web/static"),
+    resolve(currentDir, "../src/web/static"),
+    resolve(currentDir, "../../../src/web/static"),
     resolve(process.cwd(), "src/web/static"),
   ];
 
@@ -177,6 +180,7 @@ export async function startServeServer(
     ...deps,
   };
   const paths = resolveWebPaths(apiDeps);
+  if (paths.mode === "local") apiDeps.replay ??= new ReplayQueue();
   const staticDir = resolveStaticDir(deps?.staticDir);
 
   const server = createServer((req, res) => {
@@ -267,8 +271,9 @@ export async function startServeServer(
     host: config.serve.host,
     port: boundPort,
     url: `http://${hostForUrl}:${boundPort}`,
-    close: () =>
-      new Promise<void>((resolveClose, rejectClose) => {
+    close: async () => {
+      const idle = apiDeps.replay?.close();
+      await new Promise<void>((resolveClose, rejectClose) => {
         server.close((err) => {
           if (err) {
             rejectClose(err);
@@ -276,6 +281,8 @@ export async function startServeServer(
           }
           resolveClose();
         });
-      }),
+      });
+      await idle;
+    },
   };
 }

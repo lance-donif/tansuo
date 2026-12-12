@@ -22,7 +22,7 @@ propTest("a structurally valid generated case always passes schema validation", 
 const mutations = gen.tuple(validCases, gen.int({ min: 0, max: 2 }));
 
 propTest("a single invalid field mutation is rejected with a path to that field", property(mutations, ([source, mutation]) => {
-  const broken = structuredClone(source) as Record<string, unknown>;
+  const broken: Record<string, unknown> = { ...structuredClone(source) };
   if (mutation === 0) {
     (broken.expected as Array<Record<string, unknown>>)[0].timeout_ms = 99;
   } else if (mutation === 1) {

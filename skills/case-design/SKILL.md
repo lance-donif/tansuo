@@ -3,13 +3,13 @@ name: case-design
 description: >-
   Design structured test cases covering CRUD, boundary values, orthogonal arrays
   (via pict-test-designer and PICT), and state linkage, outputting canonical
-  YAML case files under cases/<project>/<case_id>.yaml.
+  YAML case files under cases/<project>/<node path>/<case_id>.yaml.
 user-invocable: true
 ---
 
 # 用例设计技能（Case Design）
 
-本技能负责把需求文档或测试目标拆解为结构化测试用例，并写入唯一真源 `cases/<项目>/<用例ID>.yaml`。**禁止将 Excel 作为真源**（Excel 由 `aitest run` 单向只读生成）。
+本技能负责把需求文档或测试目标拆解为结构化测试用例，并写入唯一真源 `cases/<项目>/<节点路径>/<用例ID>.yaml`。**禁止将 Excel 作为真源**（Excel 由 `aitest run` 单向只读生成）。
 
 ## 必选覆盖的四种设计方法
 
@@ -36,6 +36,7 @@ automation: auto | manual         # 无法自动化的深度跨系统用例标 m
 requirement: REQ-123              # 需求编号或 "URL+一句话" 摘要
 owner: <当前提交人>
 priority: P0 | P1 | P2
+flow: {mode: ui, timeout_ms: 120000}
 account_role: normal              # 可选，匹配 accounts.yaml 中的 role
 extra_roles: [auditor]            # 仅跨账号用例声明，角色列表非空且唯一
 preconditions: [已登录]

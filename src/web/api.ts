@@ -1,7 +1,9 @@
+import { readRequirements } from "../core/coverage.ts";
+import type { ReplayQueue } from "./replay.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { AitestConfig } from "../core/config.ts";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { loadConfig, saveBrowserMode, type AitestConfig } from "../core/config.ts";
 import { computeDefectCycles, mergeOverrides, type ResolvedDefectMeta } from "../core/overrides.ts";
 import { enqueueTask } from "../core/queue.ts";
 import {
@@ -34,6 +36,7 @@ export interface RerunRequestInput {
   project: string;
   case_ids: string[] | "all";
   requested_by?: string;
+  workers?: number;
 }
 
 export interface RerunResult {
@@ -46,6 +49,7 @@ export interface RerunResult {
 
 export interface WebApiDeps {
   config: AitestConfig;
+  configPath?: string;
   mode?: "local" | "server";
   resultsDir?: string;
   runsDir?: string;
@@ -54,7 +58,7 @@ export interface WebApiDeps {
   metaDir?: string;
   queueDir?: string;
   graphPath?: string;
-  onLocalRerun?: (input: RerunRequestInput) => Promise<RerunResult | void> | RerunResult | void;
+  replay?: ReplayQueue;
 }
 
 interface LoadedRunRecord {
@@ -80,6 +84,7 @@ export interface CaseCatalogEntry {
   title: string;
   method: CaseMethod;
   automation: CaseAutomation;
+  flow?: CaseYaml["flow"];
   priority: CasePriority;
   requirement: string;
   owner: string;
@@ -103,7 +108,7 @@ interface ResolvedPaths {
 }
 
 const MAX_JSON_BODY_BYTES = 64 * 1024;
-let localRerunChain: Promise<unknown> = Promise.resolve();
+
 
 export function resolveWebPaths(deps: WebApiDeps): ResolvedPaths {
   const mode: "local" | "server" = deps.mode ?? (deps.config.shared_dir ? "server" : "local");
@@ -276,7 +281,7 @@ function scanYamlFilesInDir(dir: string): CaseYaml[] {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
       found.push(...scanYamlFilesInDir(fullPath));
-    } else if (entry.isFile() && extname(entry.name).toLowerCase() === ".yaml") {
+    } else if (entry.isFile() && /\.ya?ml$/i.test(entry.name)) {
       try {
         const parsed = readYamlWithFallback<unknown>(fullPath);
         if (validateCaseYaml(parsed)) {
@@ -304,7 +309,7 @@ function loadCaseCatalog(
     }
   >();
 
-  for (const summary of scheduledFullRuns) {
+  for (const summary of scheduledFullRuns.slice(-1)) {
     for (const c of summary.cases) {
       latestByCaseId.set(`${c.project}\0${c.case_id}`, {
         result: c.result,
@@ -316,10 +321,7 @@ function loadCaseCatalog(
   }
 
   const byKey = new Map<string, CaseCatalogEntry>();
-  const roots =
-    paths.mode === "server"
-      ? [paths.libraryDir, paths.casesDir]
-      : [paths.casesDir, paths.libraryDir];
+  const roots = [paths.mode === "server" ? paths.libraryDir : paths.casesDir];
 
   for (const root of roots) {
     if (!existsSync(root)) {
@@ -351,6 +353,7 @@ function loadCaseCatalog(
           title: y.title,
           method: y.method,
           automation: y.automation,
+          flow: y.flow,
           priority: y.priority,
           requirement: y.requirement,
           owner: metaEntry?.owner ?? y.owner,
@@ -451,27 +454,10 @@ function buildOverviewPayload(deps: WebApiDeps, paths: ResolvedPaths) {
 
   // Compute deduplicated defect cycles across all completed scheduled full runs
   const rawCycles = computeDefectCycles(scheduledFullRuns);
-  const projectsWithCycles = new Set(rawCycles.map((c) => c.project));
-  const mergedCycles: Array<
-    ResolvedDefectMeta & { consecutive_failures: number; needs_confirm: boolean }
-  > = [];
-
-  for (const project of projectsWithCycles) {
+  const mergedCycles: ResolvedDefectMeta[] = [];
+  for (const [project, cycles] of Map.groupBy(rawCycles, c => c.project)) {
     const overrides = loadOverridesForProject(paths.metaDir, project);
-    const resolved = mergeOverrides(project, overrides, rawCycles);
-    for (const r of resolved) {
-      const rawMatch = rawCycles.find(
-        (c) =>
-          c.case_id === r.case_id &&
-          c.assert_hash === r.assert_hash &&
-          c.cycle_start_run_id === r.cycle_start_run_id,
-      );
-      mergedCycles.push({
-        ...r,
-        consecutive_failures: rawMatch?.consecutive_failures ?? 1,
-        needs_confirm: rawMatch?.needs_confirm ?? false,
-      });
-    }
+    for (const cycle of mergeOverrides(project, overrides, cycles)) mergedCycles.push(cycle);
   }
 
   let confirmedBugCount = 0;
@@ -632,6 +618,12 @@ function readOptionalText(filePath: string): string | undefined {
   }
 }
 
+// Workbench, CLI and chat can be separate processes in the same workspace.
+function refreshBrowserMode(deps: WebApiDeps): void {
+  const path = deps.configPath ?? "./aitest.config.yaml";
+  if (existsSync(path)) deps.config.headless = loadConfig(path).headless;
+}
+
 /**
  * Handles all `/api/*` HTTP routes for `aitest serve`.
  */
@@ -720,6 +712,7 @@ export async function handleApiRequest(
       broken_zip_url: toArtifactUrl(c.broken_zip_path, match.runDir, paths.resultsDir),
     }));
 
+    const coveragePath = join(match.runDir, "coverage.json");
     const reportMd = readOptionalText(join(match.runDir, "report.md"));
     const bugsMd = readOptionalText(join(match.runDir, "bugs.md"));
     const xlsxName = `cases_${runId}.xlsx`;
@@ -730,6 +723,7 @@ export async function handleApiRequest(
     sendJson(res, 200, {
       ...match.summary,
       cases: casesWithLinks,
+      coverage_matrix: existsSync(coveragePath) ? readJson(coveragePath) : [],
       report_md: reportMd,
       bugs_md: bugsMd,
       excel_url: xlsxUrl,
@@ -757,6 +751,7 @@ export async function handleApiRequest(
 
     sendJson(res, 200, {
       total: cases.length,
+      requirements: readRequirements(paths.metaDir),
       cases,
     });
     return true;
@@ -793,6 +788,45 @@ export async function handleApiRequest(
     return true;
   }
 
+  if (method === "POST" && (req.headers.origin && req.headers.origin !== "http://" + req.headers.host ||
+      !req.headers["content-type"]?.startsWith("application/json"))) {
+    sendJson(res, 403, { error: "Expected same-origin JSON" });
+    return true;
+  }
+  if (pathname === "/api/settings" && (method === "GET" || method === "POST")) {
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "")) {
+      sendJson(res, 403, { error: "请在本机工作台设置浏览器模式" });
+      return true;
+    }
+    if (method === "POST") {
+      const body: unknown = await readJsonBody(req).catch(() => null);
+      if (!body || typeof body !== "object" || !("headless" in body) || typeof body.headless !== "boolean") {
+        sendJson(res, 400, { error: "无头模式需要布尔值" });
+        return true;
+      }
+      try {
+        saveBrowserMode(body.headless, deps.configPath);
+        deps.config.headless = body.headless;
+      } catch {
+        sendJson(res, 500, { error: "无法保存浏览器模式，请检查项目配置及写入权限" });
+        return true;
+      }
+    }
+    if (method === "GET") refreshBrowserMode(deps);
+    sendJson(res, 200, { headless: deps.config.headless });
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/jobs") {
+    sendJson(res, 200, { jobs: deps.replay?.jobs ?? [] });
+    return true;
+  }
+  const action = /^\/api\/jobs\/([\w-]+)\/(pause|resume|stop)$/.exec(pathname);
+  if (method === "POST" && action && deps.replay) {
+    const ok = deps.replay.control(action[1], action[2]);
+    sendJson(res, ok ? 200 : 409, ok ? { ok } : { error: "任务状态已变化" });
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/rerun") {
     let rawBody: unknown;
     try {
@@ -807,9 +841,8 @@ export async function handleApiRequest(
     const queueCandidate: QueueJson = {
       schema_version: 1,
       project: typeof bodyObj.project === "string" ? bodyObj.project : "",
-      case_ids: bodyObj.case_ids === "all" || Array.isArray(bodyObj.case_ids)
-        ? (bodyObj.case_ids as string[] | "all")
-        : "all",
+      case_ids: bodyObj.case_ids as QueueJson["case_ids"],
+      workers: bodyObj.workers as number | undefined,
       trigger: "manual",
       requested_at: new Date().toISOString(),
       ...(typeof bodyObj.requested_by === "string" && bodyObj.requested_by
@@ -827,6 +860,7 @@ export async function handleApiRequest(
     const rerunInput: RerunRequestInput = {
       project: queueCandidate.project,
       case_ids: queueCandidate.case_ids,
+      workers: queueCandidate.workers,
       ...(queueCandidate.requested_by ? { requested_by: queueCandidate.requested_by } : {}),
     };
 
@@ -842,23 +876,13 @@ export async function handleApiRequest(
       return true;
     }
 
-    if (!deps.onLocalRerun) {
-      sendJson(res, 501, {
-        error: "Local rerun callback is not configured on this server instance.",
-      });
+    if (!deps.replay) {
+      sendJson(res, 503, { error: "Local replay unavailable" });
       return true;
     }
-
-    const queuedCall = localRerunChain.then(() => deps.onLocalRerun!(rerunInput));
-    localRerunChain = queuedCall.catch(() => undefined);
-    const callbackResult = await queuedCall;
-
-    const responsePayload: RerunResult = callbackResult ?? {
-      accepted: true,
-      mode: "local_callback",
-      message: "Local rerun triggered.",
-    };
-    sendJson(res, 202, responsePayload);
+    refreshBrowserMode(deps);
+    const id = deps.replay.enqueue(deps.config, rerunInput);
+    sendJson(res, 202, { accepted: true, mode: "local", run_id: id, message: "已加入本地回放队列" });
     return true;
   }
 

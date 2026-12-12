@@ -11,11 +11,15 @@ import { runPackCommand } from "./commands/pack.ts";
 import { runPollCommand } from "./commands/poll.ts";
 import { runRunCommand } from "./commands/run.ts";
 import { runServeCommand } from "./commands/serve.ts";
+import { runPlanCommand } from "./commands/plan.ts";
+import { runSaveCommand } from "./commands/save.ts";
 import { runSyncCommand } from "./commands/sync.ts";
 
 export type CliCommandHandler = (args: string[], configPath: string) => Promise<number>;
 
 const COMMANDS: Readonly<Record<string, CliCommandHandler>> = {
+  plan: runPlanCommand,
+  save: runSaveCommand,
   sync: runSyncCommand,
   "kb-search": runKbSearchCommand,
   check: runCheckCommand,
@@ -40,6 +44,8 @@ Global Options:
   -v, --version     Show version
 
 Commands:
+  plan              Ask the configured model for a scenario draft (project [requirement-id ...])
+  save              Save a new draft and its adjacent spec under the business node
   sync              Pull shared meta/kb/ and meta/nodes.yaml read-only to local cache
   kb-search         Search local knowledge base (outputs JSON)
   check             Validate case YAML, .spec.ts AST rules, and approval hashes

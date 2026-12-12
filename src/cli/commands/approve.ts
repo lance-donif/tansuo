@@ -1,3 +1,4 @@
+import { findCase } from "../../core/catalog.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -56,7 +57,7 @@ export async function runApproveCommand(args: string[], _configPath: string): Pr
     yamlPath = resolve(target);
   } else if (target.includes("/")) {
     const [proj, caseId] = target.split("/", 2);
-    yamlPath = join(rootDir, "cases", proj, `${caseId}.yaml`);
+    yamlPath = findCase(rootDir, proj, caseId);
   } else {
     console.error(`[aitest approve] Target must be <project>/<case_id> or path to .yaml.`);
     return 1;

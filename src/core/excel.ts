@@ -1,3 +1,5 @@
+import type { coverageMatrix } from "./coverage.ts";
+import { caseKey } from "./identity.ts";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import ExcelJS from "exceljs";
@@ -59,6 +61,7 @@ export async function writeCasesExcel(
   filePath: string,
   summary: SummaryJson,
   casesMap: ReadonlyMap<string, CaseYaml> | Record<string, CaseYaml>,
+  matrix: ReturnType<typeof coverageMatrix> = [],
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   const casesSheet = workbook.addWorksheet("Cases");
@@ -83,8 +86,8 @@ export async function writeCasesExcel(
 
   const seenCaseIds = new Set<string>();
   for (const res of summary.cases) {
-    seenCaseIds.add(res.case_id);
-    const yaml = getCaseFromMap(casesMap, res.case_id);
+    seenCaseIds.add(caseKey(res.project, res.case_id));
+    const yaml = getCaseFromMap(casesMap, caseKey(res.project, res.case_id));
     casesSheet.addRow({
       run_id: summary.run_id,
       case_id: res.case_id,
@@ -105,7 +108,7 @@ export async function writeCasesExcel(
   }
 
   for (const yaml of getAllCases(casesMap)) {
-    if (seenCaseIds.has(yaml.id)) continue;
+    if (seenCaseIds.has(caseKey(yaml.project, yaml.id))) continue;
     casesSheet.addRow({
       run_id: summary.run_id,
       case_id: yaml.id,
@@ -123,6 +126,17 @@ export async function writeCasesExcel(
       result: yaml.automation === "manual" ? "manual" : "not_run",
       category: "-",
     });
+  }
+
+  if (matrix.length) {
+    const sheet = workbook.addWorksheet("需求覆盖矩阵");
+    sheet.addRow(["项目", "需求编号", "需求", "来源", "本批用例", "通过数", "本批已确认且全部通过"]);
+    for (const item of matrix) {
+      sheet.addRow([item.project, item.id, item.title, item.source, item.cases.join(", ") || "本批无用例",
+        item.passed, item.verified ? "是" : "否"]);
+    }
+    sheet.columns.forEach(column => { column.width = 24; });
+    sheet.views = [{state:"frozen", ySplit:1}];
   }
 
   const metaSheet = workbook.addWorksheet("Meta");

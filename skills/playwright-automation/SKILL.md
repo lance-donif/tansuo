@@ -387,17 +387,10 @@ WebSocket tests, ARIA snapshots, and `--fail-on-flaky-tests` for retry-sensitive
 Browser clock control does not advance server token expiry or database time. Check the
 contract and use an application-owned test clock when server time is the variable.
 
-### AI-augmented authoring (Test Agents vs MCP)
+### AI Tester authoring
 
-Two integration paths — pick based on whether the agent runs *inside* your editor loop or *drives* a real browser remotely.
-
-**Path A — Test Agents (`npx playwright init-agents --loop=claude`)**: scaffolds planner/generator/healer agents the coding agent loads during its loop. Token-efficient — no MCP server, no inter-process traffic. Best for "Claude/VS Code/opencode writes Playwright tests for me."
-
-**Path B — `@playwright/mcp`**: an MCP server exposing browser actions to any MCP-aware agent. Higher overhead (process boundary, JSON marshalling) but the right choice when the agent must *drive* a live browser interactively rather than author tests offline. Config: `{ "mcpServers": { "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] } } }` in `.mcp.json`.
-
-For test-failure repair, see `test-reliability`. For first-time generation from PRDs/specs, see `ai-test-generation`.
-
----
+Use the bundled playwright-cli skill for exploration. For replay import test and flow from
+`ai-tester/fixtures`, keep expected values in YAML and use assertStep inside numbered test steps.
 
 ## Anti-Patterns
 

@@ -1,3 +1,4 @@
+import { caseKey, isScheduledFull } from "./identity.ts";
 import type { CasePriority, OverridesYaml, SummaryJson } from "./schemas.ts";
 
 export interface DefectCycleRecord {
@@ -20,6 +21,8 @@ export interface ResolvedDefectMeta {
   cycle_start_run_id: string;
   last_run_id: string;
   active: boolean;
+  consecutive_failures: number;
+  needs_confirm: boolean;
   effective_severity: CasePriority;
   decision?: "confirmed_bug" | "false_positive" | "requirement_changed";
   reason?: string;
@@ -42,7 +45,7 @@ function normalizeDefectDecision(
  */
 export function computeDefectCycles(fullSummaries: ReadonlyArray<SummaryJson>): DefectCycleRecord[] {
   const ordered = [...fullSummaries]
-    .filter((s) => s.run_type === "full" && s.run_status === "completed")
+    .filter(isScheduledFull)
     .sort((a, b) => a.started_at.localeCompare(b.started_at) || a.run_id.localeCompare(b.run_id));
 
   const allCycles: DefectCycleRecord[] = [];
@@ -50,13 +53,13 @@ export function computeDefectCycles(fullSummaries: ReadonlyArray<SummaryJson>): 
 
   for (const summary of ordered) {
     for (const c of summary.cases) {
-      const existingOpen = openByCaseId.get(c.case_id);
+      const existingOpen = openByCaseId.get(caseKey(c.project, c.case_id));
 
       if (c.result === "passed") {
         if (existingOpen) {
           existingOpen.active = false;
           existingOpen.closed_in_run_id = summary.run_id;
-          openByCaseId.delete(c.case_id);
+          openByCaseId.delete(caseKey(c.project, c.case_id));
         }
         continue;
       }
@@ -84,7 +87,7 @@ export function computeDefectCycles(fullSummaries: ReadonlyArray<SummaryJson>): 
             needs_confirm: Boolean(c.needs_confirm),
           };
           allCycles.push(newCycle);
-          openByCaseId.set(c.case_id, newCycle);
+          openByCaseId.set(caseKey(c.project, c.case_id), newCycle);
         }
       }
     }
@@ -139,6 +142,8 @@ export function mergeOverrides(
       cycle_start_run_id: cycle.cycle_start_run_id,
       last_run_id: cycle.last_run_id,
       active: cycle.active,
+      consecutive_failures: cycle.consecutive_failures,
+      needs_confirm: cycle.needs_confirm,
       effective_severity: defectOverride?.severity ?? cycle.priority,
       decision,
       reason: defectOverride?.reason ?? reqOverride?.reason,

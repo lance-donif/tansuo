@@ -1,5 +1,7 @@
+import { keywords } from "./flow.ts";
+import { caseFiles } from "./catalog.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import ts from "typescript";
 import { collectTransitiveSnippets } from "./snippet-dependencies.ts";
 import { computeAssertHash } from "./hash.ts";
@@ -332,6 +334,13 @@ export function checkCase(
 
   const expectedCountByStep = new Map<string, number>();
   for (const exp of caseYaml.expected) {
+    if (exp.matcher === "toContainKeywords") {
+      try {
+        keywords(exp.value);
+      } catch {
+        violations.push({ rule: "invalid_keywords", stepNo: exp.step, message: "Expected non-empty keywords" });
+      }
+    }
     const kind = stepMap.get(exp.step);
     if (!kind) {
       violations.push({
@@ -663,14 +672,9 @@ export function checkProjectCases(
     const projDir = join(casesRoot, projectName);
     if (!existsSync(projDir)) continue;
 
-    const yamlFiles = readdirSync(projDir)
-      .filter((name) => name.endsWith(".yaml") || name.endsWith(".yml"))
-      .sort();
-
-    for (const yamlFile of yamlFiles) {
-      const yamlPath = join(projDir, yamlFile);
-      const stem = basename(yamlFile).replace(/\.ya?ml$/, "");
-      const specPath = join(projDir, `${stem}.spec.ts`);
+    for (const yamlPath of caseFiles(projDir)) {
+      const stem = basename(yamlPath).replace(/\.ya?ml$/, "");
+      const specPath = join(dirname(yamlPath), `${stem}.spec.ts`);
       const approvalPath = join(rootDir, "approvals", projectName, `${stem}.json`);
 
       let caseYaml: CaseYaml;

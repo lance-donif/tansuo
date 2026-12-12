@@ -4,6 +4,8 @@
 
 `dsh-ai-tester` 是 AI Tester 面向 DeepSeek Harness（DSH）宿主环境的薄壳插件（thin plugin wrapper），负责校验宿主版本、加载 AI Tester 配置、向宿主注册技能目录与可选 WebView/命令入口，并在受限预算下编排 DSH Hive 探索任务（[package.json:name](package.json#L1-L19), [index.ts:registerPlugin](index.ts#L75-L144), [hive.ts:runHiveExploration](hive.ts#L58-L157)）。
 
+工作台顶部「无头模式」默认关闭。对话探索通过插件启动器读取当前项目的 `aitest.config.yaml`，每个新会话与本机回放遵循同一设置。
+
 ## Interface
 
 - **包入口与导出**（[package.json:exports](package.json#L6-L18)）：
@@ -12,7 +14,7 @@
   - 运行时约束：`node >=26.13.1`、`pnpm 11.28.5`、`dsh.requiredVersion = "0.1.0"`（[package.json:engines](package.json#L12-L18)）。
 - **DSH Cordis 组合包入口**（[index.ts:name](index.ts), [index.ts:inject](index.ts), [index.ts:apply](index.ts)）：
   - `name = "ai-tester"`、`inject = ["skills"]`：供根目录 [../../cordis.patch.yml](../../cordis.patch.yml) 由 DSH Loader 加载。
-  - `apply(ctx: CordisContext): void`：向宿主 `ctx.skills.registerProvider(...)` 注册全部 9 个 `skills/<name>/SKILL.md`（支持 `dist/` 与 `src/` 双路径解析）。
+  - `apply(ctx: CordisContext): Promise<void>`：向宿主 `ctx.skills.registerProvider(...)` 注册全部 12 个 `skills/<name>/SKILL.md`（支持 `dist/` 与 `src/` 双路径解析）。
 - **插件编程式注册入口**（[index.ts:EXPECTED_DSH_VERSION](index.ts), [index.ts:registerPlugin](index.ts)）：
   - `EXPECTED_DSH_VERSION`：常量 `"0.1.0"`（[index.ts:EXPECTED_DSH_VERSION](index.ts#L13)）。
   - `registerPlugin(hostCtx: DshHostContext, pluginConfig?: DshPluginConfig): RegisteredDshPlugin`（[index.ts:registerPlugin](index.ts#L75-L78)）。
@@ -46,3 +48,7 @@
 ## Verification
 
 - Run: `pnpm test`
+
+## 工作台
+
+Cordis 的 apply 在提供 ui.registerWebView 的宿主内注册本地动态端口的测试工作台，宿主支持 dispose 时关闭服务。程序接口 registerPlugin 的 serveUrl 用于连接已运行的工作台。插件从项目加载 12 个技能，另按锁定的 Playwright 版本提供上游 CLI 技能。

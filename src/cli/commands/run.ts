@@ -1,3 +1,5 @@
+import { coverageMatrix, readRequirements } from "../../core/coverage.ts";
+import { caseKey } from "../../core/identity.ts";
 import { spawn } from "node:child_process";
 import {
   cpSync,
@@ -54,6 +56,10 @@ import {
 import { readJson, readYamlWithFallback } from "../../core/yaml-io.ts";
 import { loadFullSummariesFromDir, resolveConfiguredPaths } from "./graph.ts";
 
+function specKeyFor(file: string): string {
+  return process.platform === "win32" ? file.toLowerCase() : file;
+}
+
 export interface DiscoveredCase {
   caseYaml: CaseYaml;
   yamlPath: string;
@@ -78,6 +84,9 @@ export interface ExecutePipelineOptions {
   overridesDir?: string;
   historicalRunsDir?: string;
   submitterForBroken?: string;
+  workers?: number;
+  beforeBatch?: (finished: number) => Promise<boolean>;
+  onWorkers?: (workers: number) => void;
 }
 
 export interface ExecutePipelineResult {
@@ -102,7 +111,7 @@ interface PwStep {
 interface PwResult {
   tracePath?: string;
   screenshotPath?: string;
-  workerIndex?: number;
+  parallelIndex?: number;
   status?: "passed" | "failed" | "timedOut" | "skipped" | "interrupted";
   duration?: number;
   error?: { message?: string; stack?: string };
@@ -151,7 +160,7 @@ interface ParsedNavFailure {
 
 function resolvePackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [resolve(here, "..", "..", ".."), resolve(here, "..", ".."), process.cwd()];
+  const candidates = [resolve(here, ".."), resolve(here, "..", ".."), resolve(here, "..", "..", ".."), process.cwd()];
   for (const dir of candidates) {
     if (existsSync(join(dir, "package.json"))) {
       return dir;
@@ -258,7 +267,7 @@ export function discoverCasesFromDir(
       if (options?.caseIdsFilter && !options.caseIdsFilter.has(caseYaml.id)) {
         continue;
       }
-      if (caseYaml.automation === "manual") {
+      if (caseYaml.automation === "manual" || caseYaml.status === "archived") {
         continue;
       }
 
@@ -349,7 +358,7 @@ function collectSpecResultsFromReport(
       const firstTest = spec.tests?.[0];
       const latestResult = firstTest?.results?.[firstTest.results.length - 1];
       if (file && latestResult) {
-        byFile.set(file.toLowerCase(), { spec, result: latestResult });
+        byFile.set(specKeyFor(file), { spec, result: latestResult });
       }
     }
     for (const child of suite.suites ?? []) {
@@ -452,7 +461,7 @@ async function runPlaywrightProcess(
     const child = spawn(process.execPath, [pwCli, "test", "--config", configPath], {
       cwd: workDir,
       env: env as NodeJS.ProcessEnv,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe"],
     });
 
     let stderr = "";
@@ -465,7 +474,7 @@ async function runPlaywrightProcess(
       timedOut = true;
       child.kill("SIGTERM");
       setTimeout(() => {
-        if (!child.killed) {
+        if (child.exitCode === null && child.signalCode === null) {
           child.kill("SIGKILL");
         }
       }, 3_000).unref();
@@ -523,9 +532,9 @@ async function runPlaywrightBatch(options: {
     options;
   const baseURL = config.projects[batch.project]?.base_url ?? "";
   const tmpWorkDir = mkdtempSync(join(tmpdir(), "aitest-pw-batch-"));
-  const sumTimeoutMs = Math.max(...Array.from(casesBySpec.values(), dc =>
-    dc.caseYaml.expected.reduce((sum, item) => sum + (item.timeout_ms ?? 0), 0)));
-  const testTimeout = Math.min(timeoutMs, Math.max(120_000, sumTimeoutMs + 30_000));
+  const testTimeout = Math.min(timeoutMs, Math.max(...Array.from(casesBySpec.values(), ({ caseYaml }) =>
+    caseYaml.flow?.timeout_ms ?? Math.max(120_000, 30_000 +
+      caseYaml.expected.reduce((sum, item) => sum + (item.timeout_ms ?? 0), 0)))));
 
   try {
     const repoNodeModules = join(pkgRoot, "node_modules");
@@ -557,7 +566,7 @@ async function runPlaywrightBatch(options: {
         `  reporter: [["json", { outputFile: ${JSON.stringify(reportPath)} }]],`,
         "  use: {",
         `    baseURL: ${JSON.stringify(baseURL)},`,
-        "    headless: true,",
+        `    headless: ${config.headless},`,
         '    trace: "retain-on-failure",',
         '    screenshot: "only-on-failure",',
         ...(launchOptions ? [`    launchOptions: ${JSON.stringify(launchOptions)},`] : []),
@@ -601,9 +610,10 @@ async function runPlaywrightBatch(options: {
     if (existsSync(reportPath)) {
       const report = readJson<PwJsonReport>(reportPath);
       for (const error of report.errors ?? []) stderr += `\n${error.message ?? ""}`;
+      const indexed = new Map(Array.from(casesBySpec, ([path, dc]) => [specKeyFor(path), dc]));
       for (const [specKey, entry] of collectSpecResultsFromReport(report, testDir).entries()) {
-        const dc = Array.from(casesBySpec.values()).find(c => resolve(c.specPath).toLowerCase() === specKey);
-        if (dc) Object.assign(entry.result, copyCaseEvidence(entry.result.attachments, options.outDir, dc.caseYaml.id));
+        const dc = indexed.get(specKey);
+        if (dc) Object.assign(entry.result, copyCaseEvidence(entry.result.attachments, options.outDir, caseKey(dc.caseYaml.project, dc.caseYaml.id)));
         resultsBySpec.set(specKey, entry.result);
       }
     }
@@ -681,6 +691,7 @@ export async function executeCasesPipeline(
     process.env.PLAYWRIGHT_BROWSERS_PATH = bundledBrowsers;
   }
 
+  const requirements = readRequirements(resolveConfiguredPaths(options.config).metaDir);
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
   const runId =
@@ -692,8 +703,10 @@ export async function executeCasesPipeline(
   const casesMap = new Map<string, CaseYaml>();
   const discoveredById = new Map<string, DiscoveredCase>();
   for (const item of options.cases) {
-    casesMap.set(item.caseYaml.id, item.caseYaml);
-    discoveredById.set(item.caseYaml.id, item);
+    const key = caseKey(item.caseYaml.project, item.caseYaml.id);
+    if (casesMap.has(key)) throw new Error("Duplicate case: " + key);
+    casesMap.set(key, item.caseYaml);
+    discoveredById.set(key, item);
   }
 
   let accounts: AccountEntry[] = [];
@@ -722,7 +735,7 @@ export async function executeCasesPipeline(
   let runStatus: RunStatus = "completed";
 
   function recordEnvFailure(cy: CaseYaml, reason: string) {
-    const dc = discoveredById.get(cy.id)!;
+    const dc = discoveredById.get(caseKey(cy.project, cy.id))!;
     summaryCases.push({
       case_id: dc.caseYaml.id,
       project: dc.caseYaml.project,
@@ -745,6 +758,10 @@ export async function executeCasesPipeline(
   for (const miss of batchResult.missing) recordEnvFailure(miss.caseYaml, miss.reason);
 
   for (const batch of batchResult.batches) {
+    if (options.beforeBatch && !await options.beforeBatch(summaryCases.length)) {
+      runStatus = "aborted";
+      break;
+    }
     const projectConfig = options.config.projects[batch.project];
     const baseURL = projectConfig?.base_url;
     if (!baseURL) {
@@ -767,6 +784,7 @@ export async function executeCasesPipeline(
       if (snippetName) await ensureAccountAuthSnapshot({
         rootDir: process.cwd(), project: batch.project, baseUrl: baseURL, account,
         snippetName, snippetsDir: authSnippetsDir, ttlMs: config.auth_ttl_ms, invalidateBefore,
+        headless: config.headless,
         browserExecutablePath: config.browser_executable_path && resolve(config.browser_executable_path),
         captchaModelPath: config.captcha_model_path && resolve(config.captcha_model_path),
       });
@@ -787,7 +805,7 @@ export async function executeCasesPipeline(
       }
     }
     batch.accounts = batch.accounts.filter(account => !failures.has(account));
-    batch.workers = Math.min(batch.workers, batch.accounts.length);
+    batch.workers = Math.min(batch.workers, batch.accounts.length, options.workers ?? Infinity);
     const casesBySpec = new Map<string, DiscoveredCase>();
     for (const cy of batch.cases) {
       const assigned = batch.caseAccounts?.[cy.id];
@@ -796,7 +814,7 @@ export async function executeCasesPipeline(
         recordEnvFailure(cy, failures.get(failed!) ?? [...failures.values()].join(", "));
         continue;
       }
-      const dc = discoveredById.get(cy.id)!;
+      const dc = discoveredById.get(caseKey(cy.project, cy.id))!;
       casesBySpec.set(resolve(dc.specPath), dc);
     }
     if (!casesBySpec.size) continue;
@@ -810,6 +828,7 @@ export async function executeCasesPipeline(
       for (const dc of casesBySpec.values()) recordEnvFailure(dc.caseYaml, "Prewarm exceeded run_timeout_ms");
       continue;
     }
+    options.onWorkers?.(Math.min(batch.workers, casesBySpec.size));
     const pwRun = await runPlaywrightBatch({
       pkgRoot,
       config: options.config,
@@ -826,12 +845,12 @@ export async function executeCasesPipeline(
     }
 
     for (const [specPath, dc] of casesBySpec.entries()) {
-      let pwResult = pwRun.resultsBySpec.get(specPath.toLowerCase());
+      let pwResult = pwRun.resultsBySpec.get(specKeyFor(specPath));
 
       let expired = false;
-      if (pwResult && pwResult.status !== "passed") {
+      if (!dc.caseYaml.flow && pwResult && pwResult.status !== "passed") {
         const assignment = batch.caseAccounts?.[dc.caseYaml.id] ?? {
-          primary: batch.accounts[(pwResult.workerIndex ?? 0) % batch.accounts.length], extras: {},
+          primary: batch.accounts[(pwResult.parallelIndex ?? 0) % batch.accounts.length], extras: {},
         };
         const assigned = [assignment.primary, ...Object.values(assignment.extras)];
         const pattern = assigned.some(snippetFor) ? projectConfig.login_url_pattern : undefined;
@@ -858,7 +877,7 @@ export async function executeCasesPipeline(
             casesBySpec: new Map([[specPath, dc]]),
             batch: { ...batch, cases: [dc.caseYaml], accounts: assigned, caseAccounts: { [dc.caseYaml.id]: assignment } },
           });
-          const retried = retryRun.resultsBySpec.get(specPath.toLowerCase());
+          const retried = retryRun.resultsBySpec.get(specKeyFor(specPath));
           if (!retried) {
             recordEnvFailure(dc.caseYaml, retryRun.stderr.trim() || "Playwright retry did not produce a result");
             continue;
@@ -961,7 +980,7 @@ export async function executeCasesPipeline(
         errorMessage: errMessage,
         failedStepNo: failedDiagnosis?.step ?? stepInfo.failedStepNo,
         failedStepKind: failedDiagnosis ? "assert" : stepInfo.failedStepKind,
-        isEnvError: expired || errName === "EnvError",
+        isEnvError: expired || errName === "EnvError" || errMessage.includes("[待处理]"),
         isSnippetRuntimeError: !expired && isSnippetRuntime,
         isMainNavigationOrCoreRequestFailure: hasMainNavFailure,
         diagnosticCountZero: failedDiagnosis?.countZero,
@@ -1034,7 +1053,7 @@ export async function executeCasesPipeline(
     }
   }
 
-  if (options.config.ai.enabled && brokenDiagnoseInputs.length > 0) {
+  if (options.runType !== "rerun" && options.config.ai.enabled && brokenDiagnoseInputs.length > 0) {
     try {
       const diagRes = await diagnoseBrokenByNode(brokenDiagnoseInputs, options.config);
       writeFileSync(
@@ -1076,7 +1095,7 @@ export async function executeCasesPipeline(
   const cycleStartRunIds = new Map<string, string>();
   const resolvedDefects = [];
   for (const cycle of cycles) {
-    cycleStartRunIds.set(cycle.case_id, cycle.cycle_start_run_id);
+    cycleStartRunIds.set(caseKey(cycle.project, cycle.case_id), cycle.cycle_start_run_id);
   }
   for (const proj of projects) {
     const ov = loadProjectOverrides(options.overridesDir, proj);
@@ -1089,7 +1108,9 @@ export async function executeCasesPipeline(
     cleanupWarnings,
   });
 
-  await writeCasesExcel(join(options.outDir, `cases_${runId}.xlsx`), summary, casesMap);
+  const matrix = coverageMatrix(requirements, casesMap.values(), summary);
+  if (matrix.length) writeFileSync(join(options.outDir, "coverage.json"), JSON.stringify(matrix, null, 2));
+  await writeCasesExcel(join(options.outDir, `cases_${runId}.xlsx`), summary, casesMap, matrix);
 
   const exitCode = stats.suspected_bug > 0 ? 2 : stats.failed > 0 || runStatus === "aborted" ? 1 : 0;
   return { summary, exitCode, outDir: options.outDir };
@@ -1102,6 +1123,7 @@ export async function executeCasesPipeline(
 export async function runRunCommand(args: string[], configPath: string): Promise<number> {
   let target = "";
   let projectFilter = "";
+  let workers: number | undefined;
   let caseIdsFilter: Set<string> | undefined;
   let runType: RunType = "rerun";
   let trigger: RunTrigger = "manual";
@@ -1109,7 +1131,10 @@ export async function runRunCommand(args: string[], configPath: string): Promise
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === "--project") {
+    if (arg === "--workers") {
+      workers = Number(args[++i]);
+      if (!Number.isInteger(workers) || workers < 1 || workers > 64) throw new Error("--workers must be 1..64");
+    } else if (arg === "--project") {
       projectFilter = args[++i] ?? "";
     } else if (arg.startsWith("--project=")) {
       projectFilter = arg.slice("--project=".length);
@@ -1226,6 +1251,7 @@ export async function runRunCommand(args: string[], configPath: string): Promise
     const res = await executeCasesPipeline({
       config,
       cases: discovered,
+      workers,
       runType,
       trigger,
       outDir,

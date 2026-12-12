@@ -1,3 +1,4 @@
+import { caseKey, isScheduledFull } from "./identity.ts";
 import { loadActiveLibraryCases } from "./library.ts";
 import type {
   CandidateNode,
@@ -228,10 +229,10 @@ export function buildBusinessGraph(
   sourceRunId: string | null = null,
 ): GraphJson {
   const activeCases = loadActiveLibraryCases(libraryDir);
-  const activeCaseMap = new Map(activeCases.map((c) => [c.case_id, c]));
+  const activeCaseMap = new Map(activeCases.map((c) => [caseKey(c.project, c.case_id), c]));
 
   const sortedFull = fullSummaries
-    .filter((s) => s.run_type === "full")
+    .filter((s) => isScheduledFull(s))
     .slice()
     .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
 
@@ -247,10 +248,10 @@ export function buildBusinessGraph(
 
   const effectiveRuns = latestIdx >= 0 ? sortedFull.slice(0, latestIdx + 1) : [];
   const latestSummary = effectiveRuns.length > 0 ? effectiveRuns[effectiveRuns.length - 1] : null;
-  const resolvedSourceRunId = latestSummary?.run_id ?? sourceRunId;
+  const resolvedSourceRunId = latestSummary?.run_id ?? null;
 
   const summaryCaseMaps = effectiveRuns.map(
-    (run) => new Map<string, SummaryCaseResult>(run.cases.map((c) => [c.case_id, c])),
+    (run) => new Map<string, SummaryCaseResult>(run.cases.map((c) => [caseKey(c.project, c.case_id), c])),
   );
 
   // Registered node index + alias mapping
@@ -272,10 +273,10 @@ export function buildBusinessGraph(
   const caseStatusById = new Map<string, GraphCaseStatus>();
   for (const libCase of activeCases) {
     const latestMap = summaryCaseMaps.length > 0 ? summaryCaseMaps[summaryCaseMaps.length - 1] : null;
-    const latestRes = latestMap?.get(libCase.case_id);
+    const latestRes = latestMap?.get(caseKey(libCase.project, libCase.case_id));
 
     if (!latestRes) {
-      caseStatusById.set(libCase.case_id, {
+      caseStatusById.set(caseKey(libCase.project, libCase.case_id), {
         case_id: libCase.case_id,
         title: libCase.yaml.title,
         status: "pending",
@@ -285,7 +286,7 @@ export function buildBusinessGraph(
     }
 
     if (latestRes.result === "passed") {
-      caseStatusById.set(libCase.case_id, {
+      caseStatusById.set(caseKey(libCase.project, libCase.case_id), {
         case_id: libCase.case_id,
         title: libCase.yaml.title,
         status: "verified",
@@ -299,7 +300,7 @@ export function buildBusinessGraph(
       latestRes.category === "locator_drift" ||
       latestRes.category === "requirement_changed"
     ) {
-      caseStatusById.set(libCase.case_id, {
+      caseStatusById.set(caseKey(libCase.project, libCase.case_id), {
         case_id: libCase.case_id,
         title: libCase.yaml.title,
         status: "pending",
@@ -313,7 +314,7 @@ export function buildBusinessGraph(
     // suspected_bug / env_error: look back to most recent non-bug/non-env full result
     let priorStatus: "verified" | "pending" = "pending";
     for (let i = summaryCaseMaps.length - 2; i >= 0; i--) {
-      const prev = summaryCaseMaps[i]?.get(libCase.case_id);
+      const prev = summaryCaseMaps[i]?.get(caseKey(libCase.project, libCase.case_id));
       if (!prev) continue;
       if (prev.result === "passed") {
         priorStatus = "verified";
@@ -325,7 +326,7 @@ export function buildBusinessGraph(
       }
     }
 
-    caseStatusById.set(libCase.case_id, {
+    caseStatusById.set(caseKey(libCase.project, libCase.case_id), {
       case_id: libCase.case_id,
       title: libCase.yaml.title,
       status: priorStatus,
@@ -336,18 +337,17 @@ export function buildBusinessGraph(
   }
 
   // Build registered nodes & coverage
+  const mounted = new Map<string, GraphCaseStatus[]>();
+  for (const c of activeCases) {
+    const node = resolveRegisteredNodeId(c.yaml.node);
+    if (!node) continue;
+    const group = mounted.get(node) ?? [];
+    group.push(caseStatusById.get(caseKey(c.project, c.case_id))!);
+    mounted.set(node, group);
+  }
   const graphNodes: GraphNode[] = nodesYaml.nodes.map((nodeDef) => {
     const project = nodeDef.id.split(".")[0] ?? "";
-    const mountedCases: GraphCaseStatus[] = [];
-
-    for (const libCase of activeCases) {
-      if (resolveRegisteredNodeId(libCase.yaml.node) === nodeDef.id) {
-        const statusItem = caseStatusById.get(libCase.case_id);
-        if (statusItem) {
-          mountedCases.push(statusItem);
-        }
-      }
-    }
+    const mountedCases = mounted.get(nodeDef.id) ?? [];
 
     let nodeStatus: GraphNodeStatus = "empty";
     if (mountedCases.length > 0) {
@@ -375,6 +375,7 @@ export function buildBusinessGraph(
   const candidateMap = new Map<string, { url_pattern: string; project: string; cases: Set<string> }>();
   const runCaseEdges = new Map<number, Map<string, Set<string>>>();
 
+  const routeCache = new Map<string, NodeDefinition | null>();
   for (let runIdx = 0; runIdx < effectiveRuns.length; runIdx++) {
     const run = effectiveRuns[runIdx];
     const caseEdgeMap = new Map<string, Set<string>>();
@@ -383,7 +384,9 @@ export function buildBusinessGraph(
     for (const caseRes of run.cases) {
       const visitedNodes: string[] = [];
       for (const navUrl of caseRes.navigations) {
-        const matched = matchNodeRoute(caseRes.project, navUrl, nodesYaml);
+        const key = JSON.stringify([caseRes.project, navUrl]);
+        if (!routeCache.has(key)) routeCache.set(key, matchNodeRoute(caseRes.project, navUrl, nodesYaml));
+        const matched = routeCache.get(key);
         if (matched) {
           visitedNodes.push(matched.id);
         } else {
@@ -406,7 +409,7 @@ export function buildBusinessGraph(
           edgesForCase.add(edgeKey(fromNode, toNode));
         }
       }
-      caseEdgeMap.set(caseRes.case_id, edgesForCase);
+      caseEdgeMap.set(caseKey(caseRes.project, caseRes.case_id), edgesForCase);
     }
   }
 
@@ -415,7 +418,7 @@ export function buildBusinessGraph(
   for (const libCase of activeCases) {
     let lastPassedIdx = -1;
     for (let i = summaryCaseMaps.length - 1; i >= 0; i--) {
-      if (summaryCaseMaps[i]?.get(libCase.case_id)?.result === "passed") {
+      if (summaryCaseMaps[i]?.get(caseKey(libCase.project, libCase.case_id))?.result === "passed") {
         lastPassedIdx = i;
         break;
       }
@@ -430,7 +433,7 @@ export function buildBusinessGraph(
     }
 
     for (const idx of indicesToMerge) {
-      const edges = runCaseEdges.get(idx)?.get(libCase.case_id);
+      const edges = runCaseEdges.get(idx)?.get(caseKey(libCase.project, libCase.case_id));
       if (!edges) continue;
       for (const ek of edges) {
         let set = activeEdgeCases.get(ek);
@@ -438,7 +441,7 @@ export function buildBusinessGraph(
           set = new Set();
           activeEdgeCases.set(ek, set);
         }
-        set.add(libCase.case_id);
+        set.add(caseKey(libCase.project, libCase.case_id));
       }
     }
   }
