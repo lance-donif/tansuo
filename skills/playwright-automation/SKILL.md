@@ -13,4 +13,6 @@ metadata:
 3. 多轮对话只读已完成回复。长任务保存任务编号并轮询，超时后先核对原任务。接口与 UI 切换需事先写入步骤。
 4. 调试时只取失败步骤、目标附近的页面片段和证据路径。需要页面对象、测试模式或等待策略时检索 Page Object Model、Test Patterns、Assertions。
 
+原生下拉框优先使用 getByRole("combobox", {name, exact:true}) 和 selectOption，按控件实际角色区分多选框。页面标题用 YAML 的 `matcher: toHaveTitle` 和 `assertStep("S2", page.locator("html"))`，不填 target。Playwright 的文本定位会忽略 head 内的 title。
+
 详细示例见 [GUIDE.md](GUIDE.md)。只读所需章节，项目规则以 ai-tester 为准。

@@ -29,7 +29,8 @@ function verifyChatBrowser(workspace, headless) {
   }
 }
 
-const panel = String.raw`<!DOCTYPE html><meta charset="utf-8"><input><button id="send">send</button><main></main>
+const panel = String.raw`<!DOCTYPE html><meta charset="utf-8"><title>  Test
+  panel </title><input><button id="send">send</button><main></main>
 <script>
 let turn = 0;
 const add = html => document.querySelector('main').insertAdjacentHTML("beforeend", "<article>"+html+"</article>");
@@ -87,7 +88,8 @@ test("plugin → catalog → concurrent UI, API and mixed replay → downloadabl
       schema_version:1,project:"demo",id:mode,title:mode,node:"demo.reports.chat",automation:"auto",
       requirement:"REQ-1",owner:"qa",priority:"P1",method:"state",flow:{mode,timeout_ms:30000},
       preconditions:[],steps:[{no:"S1",kind:"action",text:"开始"},{no:"S2",kind:"assert",text:"核对结果"}],
-      expected:[{step:"S2",matcher:"toContainKeywords",value:["报告完成","42"],...(api?{target:"json:$.text"}:{})}],
+      expected:[...(api ? [] : [{step:"S2",matcher:"toHaveTitle",value:"Test panel",timeout_ms:3000}]),
+        {step:"S2",matcher:"toContainKeywords",value:["报告完成","42"],...(api?{target:"json:$.text"}:{})}],
     }));
     const start = ui ? 'const id = "42";' : 'const {id} = await (await request.get("/start/" + account.name)).json();';
     const actions = api ? `

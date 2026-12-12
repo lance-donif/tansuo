@@ -53,12 +53,16 @@ test("only the active session receives a reminder, once per pressure band and su
   event(session,{type:"tool/result",data:{message:skill}});
   assert.equal(await step(other),"");
   assert.equal(await step(session,route,AbortSignal.abort()),"");
-  assert.match(await step(),/16384/);
+  const initial = await step();
+  assert.match(initial,/16384/);
+  assert.match(initial,/单例复测.*summary\.json/);
   assert.equal(await step(),"");
   event(session,{type:"compaction/end",data:{error:"cancelled"}});
   assert.equal(await step(),"");
   event(session,{type:"compaction/end",data:{}});
-  assert.match(await step(),/已压缩/);
+  const resumed = await step();
+  assert.match(resumed,/已压缩/);
+  assert.match(resumed,/归档、校验、回放/);
   assert.equal(await step(),"");
   assert.match(await step(session,{...route,model:"unknown"}),/4096/);
   used = 560000;

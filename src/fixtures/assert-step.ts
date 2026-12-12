@@ -225,11 +225,18 @@ const optionsOnlyMatchers = new Set([
   "toBeChecked", "toBeEditable", "toBeEmpty", "toBeFocused", "toBeInViewport",
 ]);
 
+function isTitleMatcher(matcher: string): boolean {
+  return matcher === "toHaveTitle" || matcher === "not.toHaveTitle";
+}
+
 async function runUiExpected(
   locator: Locator,
   item: CaseExpected,
   testPrefix: string,
 ): Promise<void> {
+  if (isTitleMatcher(item.matcher) && item.target) {
+    throw new Error("toHaveTitle checks the page title and does not accept a selector target.");
+  }
   const targetLocator =
     item.target && !item.target.startsWith("json:") && item.target !== "status"
       ? locator.locator(item.target)
@@ -255,7 +262,9 @@ async function runUiExpected(
     const options = args[index];
     args[index] = { ...(typeof options === "object" ? options : {}), timeout: item.timeout_ms };
   }
-  const { fn, owner } = resolveMatcherTarget(expect(targetLocator), matcher);
+  // Playwright excludes head/title from locator text matching.
+  const subject = isTitleMatcher(matcher) ? targetLocator.page() : targetLocator;
+  const { fn, owner } = resolveMatcherTarget(expect(subject), matcher);
   await (fn.apply(owner, args) as Promise<void>);
 }
 
@@ -398,7 +407,7 @@ export function createAssertStep(
       } catch (err) {
         let countZero = false;
         const negative = isNegativePresenceAssertion(item.matcher, resolvedExpected);
-        if (!negative) {
+        if (!negative && !isTitleMatcher(item.matcher)) {
           try {
             const targetLocator =
               item.target && !item.target.startsWith("json:") && item.target !== "status"

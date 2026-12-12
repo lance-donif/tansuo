@@ -70,6 +70,7 @@ function reminder(bytes: number, resume: TaskState["resume"]): UserMessage {
   const text = [
     resume === "compact" ? "上下文已压缩。" : "",
     resume ? "先核对本轮目标和 meta/test-plan.md 的进度、游标及证据，沿用已有任务 ID，勿重复提交。只按用户授权继续。" : "",
+    bytes ? "执行测试时，探索后按授权范围归档、校验、回放。修复后先单例复测，按 summary.json 区分已通过、失败和未执行。" : "",
     bytes ? `测试资料每次最多 ${bytes} 字节。用 aitest context <project> ${bytes} [cursor] 分页读取需求，每批写回本地进度。只加载当前步骤所需技能。`
       : "上下文余量不足。先保存当前节点、下一游标、未完成项、运行 ID 和证据路径到 meta/test-plan.md。暂停大段读取，交由宿主压缩。",
   ].filter(Boolean).join("\n");

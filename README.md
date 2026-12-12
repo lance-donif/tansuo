@@ -35,6 +35,17 @@ node dist/cli/index.js serve --mode local
 4. 在「执行中心」查看进度，在「测试报告」读取详情和下载 Excel。在「业务图」点击节点进入对应目录。结果保存在 `out/<run_id>/`，包含 summary.json、report.md、bugs.md、Excel 以及失败证据。
 5. 共享交付时由人工在终端执行 approve 确认预期，之后用 pack 打包。内网执行端通过 poll 接收入库，poll --full 执行全库回放。手工回放与定时全库指标分开。
 
+### 修复后复测
+
+对话冒烟默认包含归档、校验和本地回放。探索记录、回放通过、人工确认分别记录。全站任务先列出入口和页面，另列已验证的交互。失败后保留首次运行目录，核对证据并修正脚本或插件，先执行以下命令复测原用例，再继续剩余项。
+
+```sh
+node dist/cli/index.js check demo/C01
+node dist/cli/index.js run --project demo --cases C01 --workers 1
+```
+
+页面标题断言写作 `{step: S2, matcher: toHaveTitle, value: "Web form"}`，脚本传入 `await assertStep("S2", page.locator("html"))`。它核对所在页面的标题，不接受子选择器。对第三方站点无法修复的问题，保留失败结果及复现步骤。
+
 ## 验证
 
 | 命令 | 验证范围 |
