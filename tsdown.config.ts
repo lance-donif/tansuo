@@ -8,6 +8,7 @@ export default defineConfig({
     "web/server": "src/web/server.ts",
     "plugins/dsh-ai-tester/index": "plugins/dsh-ai-tester/index.ts",
     "plugins/dsh-ai-tester/hive": "plugins/dsh-ai-tester/hive.ts",
+    "plugins/dsh-ai-tester/playwright-cli": "plugins/dsh-ai-tester/playwright-cli.ts",
   },
   outDir: "dist",
   format: "esm",

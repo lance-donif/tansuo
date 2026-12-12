@@ -21,6 +21,7 @@ export interface AccountBatch {
   cases: CaseYaml[];
   accounts: AccountEntry[];
   workers: number;
+  caseAccounts?: Record<string, { primary: AccountEntry; extras: Record<string, AccountEntry> }>;
 }
 
 export interface MissingAccountCase {
@@ -97,58 +98,49 @@ export function groupCasesByAccountBatch(
   accounts: ReadonlyArray<AccountEntry>,
   defaultRole = "normal",
 ): AccountBatchResult {
-  const grouped = new Map<string, { project: string; accountRole: string; cases: CaseYaml[] }>();
-
-  for (const c of cases) {
-    if (c.automation === "manual") {
-      continue;
-    }
-    const accountRole = c.account_role ?? defaultRole;
-    const key = `${c.project}\0${accountRole}`;
-    const existing = grouped.get(key);
-    if (existing) {
-      existing.cases.push(c);
-    } else {
-      grouped.set(key, {
-        project: c.project,
-        accountRole,
-        cases: [c],
-      });
-    }
-  }
-
-  const batches: AccountBatch[] = [];
+  const groups = new Map<string, AccountBatch>();
   const missing: MissingAccountCase[] = [];
-
-  for (const group of grouped.values()) {
-    const projectAccounts = accounts.filter(
-      (a) => a.project === group.project && a.role === group.accountRole,
-    );
-    const sharedAccounts = accounts.filter(
-      (a) => a.project === "shared" && a.role === group.accountRole,
-    );
-    const matched = [...projectAccounts, ...sharedAccounts];
-
-    if (matched.length === 0) {
-      for (const caseYaml of group.cases) {
-        missing.push({
-          caseYaml,
-          project: group.project,
-          accountRole: group.accountRole,
-          reason: `No available account for project="${group.project}", role="${group.accountRole}".`,
-        });
-      }
-      continue;
-    }
-
-    batches.push({
-      project: group.project,
-      accountRole: group.accountRole,
-      cases: group.cases,
-      accounts: matched,
-      workers: matched.length,
-    });
+  const cursors = new Map<string, number>();
+  function pool(project: string, role: string): AccountEntry[] {
+    return [...accounts.filter(a => a.project === project && a.role === role),
+      ...accounts.filter(a => a.project === "shared" && project !== "shared" && a.role === role)];
   }
 
-  return { batches, missing };
+  for (const caseYaml of cases) {
+    if (caseYaml.automation === "manual") continue;
+    const { project, extra_roles } = caseYaml;
+    const primaryRole = caseYaml.account_role ?? defaultRole;
+    const selected: AccountEntry[] = [];
+    let candidates: AccountEntry[] = [];
+    for (const role of [primaryRole, ...(extra_roles ?? [])]) {
+      candidates = pool(project, role);
+      const cursorKey = `${project}\0${role}`;
+      const start = cursors.get(cursorKey) ?? 0;
+      const ordered = candidates.slice(start).concat(candidates.slice(0, start));
+      const next = ordered.find(a => !selected.some(other => other.name === a.name || other.user === a.user));
+      if (!next) {
+        missing.push({ caseYaml, project, accountRole: role,
+          reason: `No available account for project="${project}", role="${role}".` });
+        break;
+      }
+      selected.push(next);
+      if (extra_roles) cursors.set(cursorKey, (candidates.indexOf(next) + 1) % candidates.length);
+    }
+    if (selected.length !== 1 + (extra_roles?.length ?? 0)) continue;
+    const key = JSON.stringify([project, extra_roles ? null : primaryRole]);
+    const group: AccountBatch = groups.get(key) ?? {
+      project, accountRole: extra_roles ? "multi-role" : primaryRole, cases: [],
+      accounts: extra_roles ? [] : candidates, workers: extra_roles ? 1 : candidates.length,
+      ...(extra_roles ? { caseAccounts: Object.create(null) } : {}),
+    };
+    if (extra_roles && group.caseAccounts) {
+      group.caseAccounts[caseYaml.id] = { primary: selected[0],
+        extras: Object.fromEntries(extra_roles.map((role, index) => [role, selected[index + 1]])) };
+      for (const account of selected) if (!group.accounts.includes(account)) group.accounts.push(account);
+    }
+    group.cases.push(caseYaml);
+    groups.set(key, group);
+  }
+
+  return { batches: [...groups.values()], missing };
 }

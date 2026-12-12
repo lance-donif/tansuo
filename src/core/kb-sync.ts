@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { assertValid, validateNodesYaml } from "./schemas.ts";
-import { readYamlWithFallback, writeAtomicWithBak, writeYamlAtomicWithBak } from "./yaml-io.ts";
+import { extractSnippetImports } from "./snippets-hook.ts";
+import { assertValid, validateCaseYaml, validateNodesYaml } from "./schemas.ts";
+import { readJson, readYamlWithFallback, writeJsonAtomic, writeAtomicWithBak, writeYamlAtomicWithBak } from "./yaml-io.ts";
 
 export interface SyncKbResult {
+  casesIndexed: number;
   projectsSynced: string[];
   filesCopied: number;
   nodesSynced: boolean;
@@ -54,6 +56,32 @@ function readKbFileWithFallback(srcPath: string, expectedExt: string): string {
   }
 }
 
+export interface CaseIndexEntry {
+  case_id: string;
+  title: string;
+  node: string;
+  owner: string;
+  co_owners: string[];
+  requirement: string;
+  snippets_used: string[];
+}
+
+interface IndexMeta { owner?: string; co_owners?: string[]; status?: string }
+
+export function readCaseIndexEntry(yamlPath: string, meta?: IndexMeta): CaseIndexEntry | undefined {
+  const raw = readYamlWithFallback<unknown>(yamlPath);
+  if (!validateCaseYaml(raw) || (meta?.status ?? raw.status) === "archived") return undefined;
+  const spec = yamlPath.replace(/\.ya?ml$/i, ".spec.ts");
+  return { case_id: raw.id, title: raw.title, node: raw.node, requirement: raw.requirement,
+    owner: meta?.owner ?? raw.owner, co_owners: meta?.co_owners ?? [],
+    snippets_used: existsSync(spec) ? extractSnippetImports(readFileSync(spec, "utf8")) : [] };
+}
+
+function directories(root: string): string[] {
+  return existsSync(root) ? readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort() : [];
+}
+
 /**
  * Read-only pull from `<sharedDir>/meta/kb/` and `<sharedDir>/meta/nodes.yaml`
  * into the local cache (`localKbDir` and `localNodesPath`) using atomic `.tmp`/`.bak` writes.
@@ -67,43 +95,48 @@ export function syncSharedKbToLocal(
   const projectsSynced: string[] = [];
   let filesCopied = 0;
 
-  if (existsSync(sharedKbRoot)) {
-    const projectEntries = readdirSync(sharedKbRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort((a, b) => a.localeCompare(b));
+  const library = join(sharedDir, "library");
+  const projects = new Set([...directories(sharedKbRoot), ...directories(library)]);
+  let casesIndexed = 0;
+  for (const project of [...projects].sort()) {
+    const srcProjectDir = join(sharedKbRoot, project);
+    const dstProjectDir = join(localKbDir, project);
+    for (const { name: subDirName, ext } of KB_SUBDIRS) {
+      const srcSubDir = join(srcProjectDir, subDirName);
+      if (!existsSync(srcSubDir)) continue;
 
-    for (const project of projectEntries) {
-      const srcProjectDir = join(sharedKbRoot, project);
-      const dstProjectDir = join(localKbDir, project);
-      let projectHadFiles = false;
+      const dstSubDir = join(dstProjectDir, subDirName);
+      mkdirSync(dstSubDir, { recursive: true });
 
-      for (const { name: subDirName, ext } of KB_SUBDIRS) {
-        const srcSubDir = join(srcProjectDir, subDirName);
-        if (!existsSync(srcSubDir)) continue;
+      const files = readdirSync(srcSubDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && extname(entry.name).toLowerCase() === ext)
+        .map((entry) => entry.name)
+        .sort((a, b) => a.localeCompare(b));
 
-        const dstSubDir = join(dstProjectDir, subDirName);
-        mkdirSync(dstSubDir, { recursive: true });
-
-        const files = readdirSync(srcSubDir, { withFileTypes: true })
-          .filter((entry) => entry.isFile() && extname(entry.name).toLowerCase() === ext)
-          .map((entry) => entry.name)
-          .sort((a, b) => a.localeCompare(b));
-
-        for (const fileName of files) {
-          const srcFile = join(srcSubDir, fileName);
-          const dstFile = join(dstSubDir, fileName);
-          const content = readKbFileWithFallback(srcFile, ext);
-          writeAtomicWithBak(dstFile, content);
-          filesCopied += 1;
-          projectHadFiles = true;
-        }
-      }
-
-      if (projectHadFiles) {
-        projectsSynced.push(project);
+      for (const fileName of files) {
+        const srcFile = join(srcSubDir, fileName);
+        const dstFile = join(dstSubDir, fileName);
+        const content = readKbFileWithFallback(srcFile, ext);
+        writeAtomicWithBak(dstFile, content);
+        filesCopied += 1;
       }
     }
+
+    const libraryProject = join(library, project);
+    const metaPath = join(libraryProject, "_meta.json");
+    const meta = existsSync(metaPath) ? readJson<{ cases: Record<string, IndexMeta> }>(metaPath).cases : {};
+    const cases: CaseIndexEntry[] = [];
+    for (const id of directories(libraryProject)) {
+      if (meta[id]?.status === "archived") continue;
+      const dir = join(libraryProject, id);
+      const file = [join(dir, id + ".yaml"), join(dir, id + ".yml")].find(path => existsSync(path));
+      if (!file) continue;
+      const entry = readCaseIndexEntry(file, meta[id]);
+      if (entry) cases.push(entry);
+    }
+    writeJsonAtomic(join(dstProjectDir, "cases_index.json"), { schema_version: 1, project, cases });
+    casesIndexed += cases.length;
+    projectsSynced.push(project);
   }
 
   let nodesSynced = false;
@@ -116,6 +149,7 @@ export function syncSharedKbToLocal(
   }
 
   return {
+    casesIndexed,
     projectsSynced,
     filesCopied,
     nodesSynced,

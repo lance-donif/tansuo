@@ -17,6 +17,7 @@ export interface CaseExpected {
   target?: string;
   matcher: string;
   value?: unknown;
+  timeout_ms?: number;
 }
 
 export interface CasePictMeta {
@@ -36,6 +37,7 @@ export interface CaseYaml {
   owner: string;
   priority: CasePriority;
   account_role?: string;
+  extra_roles?: string[];
   preconditions: string[];
   pict?: CasePictMeta;
   status?: CaseLifecycleStatus;
@@ -327,6 +329,9 @@ export const caseYamlSchema: SchemaObject = {
     owner: { type: "string", minLength: 1 },
     priority: prioritySchema,
     account_role: { type: "string", minLength: 1 },
+    extra_roles: {
+      type: "array", minItems: 1, uniqueItems: true, items: { type: "string", minLength: 1 },
+    },
     preconditions: {
       type: "array",
       items: { type: "string" },
@@ -366,6 +371,7 @@ export const caseYamlSchema: SchemaObject = {
           target: { type: "string", minLength: 1 },
           matcher: { type: "string", minLength: 1 },
           value: {},
+          timeout_ms: { type: "integer", minimum: 100, maximum: 120000 },
         },
       },
     },

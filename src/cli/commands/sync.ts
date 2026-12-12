@@ -50,7 +50,7 @@ export async function runSyncCommand(args: string[], configPath: string): Promis
   const result = syncSharedKbToLocal(resolvedSharedDir, localKbDir, localNodesPath);
   console.log(
     `[aitest sync] Synced ${result.filesCopied} KB file(s) across ${result.projectsSynced.length} project(s)` +
-      `${result.nodesSynced ? ` and nodes.yaml -> ${localNodesPath}` : ""}.`,
+      `, indexed ${result.casesIndexed} team case(s)${result.nodesSynced ? ` and nodes.yaml -> ${localNodesPath}` : ""}.`,
   );
   return 0;
 }

@@ -21,8 +21,10 @@ export const SNIPPETS_PACKAGE_DIR_ENV = "AITEST_SNIPPETS_PACKAGE_DIR";
 export const SNIPPETS_LIBRARY_DIR_ENV = "AITEST_SNIPPETS_LIBRARY_DIR";
 export const SNIPPETS_CASES_DIR_ENV = "AITEST_SNIPPETS_CASES_DIR";
 
-function normalizeSnippetFileName(rawName: string): string {
-  const clean = rawName.replace(/^\/+/, "");
+export function normalizeSnippetFileName(clean: string): string {
+  if (!clean || clean.includes("..") || isAbsolute(clean) || /[\\:]/.test(clean)) {
+    throw new Error(`Invalid snippet specifier "#snippets/${clean}"`);
+  }
   if (clean.endsWith(".ts") || clean.endsWith(".mts") || clean.endsWith(".js") || clean.endsWith(".mjs")) {
     return clean;
   }
@@ -89,10 +91,6 @@ export function resolveSnippetSpecifier(
   }
 
   const rawName = specifier.slice(SNIPPETS_PREFIX.length);
-  if (!rawName || rawName.includes("..") || isAbsolute(rawName)) {
-    throw new Error(`Invalid snippet specifier "${specifier}".`);
-  }
-
   const fileName = normalizeSnippetFileName(rawName);
   const parentFsPath = toFsPath(parentPathOrUrl);
 

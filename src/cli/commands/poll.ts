@@ -104,6 +104,8 @@ async function processPackageZip(
   const governanceDir = join(sharedDir, "meta", "governance");
 
   const receipt = await ingestPackage(zipPath, {
+    projectAuthSnippets: Object.fromEntries(Object.entries(config.projects).map(([project, cfg]) =>
+      [project, [...new Set(Object.values(cfg.auth_snippets ?? {}))]])),
     libraryDir: paths.libraryDir,
     resultsDir: paths.resultsDir,
     sharedDir,
@@ -172,6 +174,7 @@ async function executeFullLibraryCycle(
     runId,
     snippetsContext: {
       mode: "library",
+      kbDir: join(sharedDir, "meta", "kb"),
       libraryDir: paths.libraryDir,
     },
     exportBrokenCases: true,
@@ -348,6 +351,7 @@ export async function runPollCommand(args: string[], configPath: string): Promis
           runId,
           snippetsContext: {
             mode: "library",
+            kbDir: join(sharedDir, "meta", "kb"),
             libraryDir: paths.libraryDir,
           },
           exportBrokenCases: true,

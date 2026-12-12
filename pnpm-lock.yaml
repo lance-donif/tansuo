@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@playwright/mcp':
-        specifier: 0.0.86
-        version: 0.0.86
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2
@@ -36,6 +33,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@anomaly/tear':
+        specifier: 0.3.1
+        version: 0.3.1(typescript@6.0.3)
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
@@ -47,6 +47,66 @@ importers:
         version: 0.23.9(typescript@6.0.3)
 
 packages:
+
+  '@anomaly/tear-cli-darwin-arm64@0.3.1':
+    resolution: {integrity: sha512-c4POHTqXfoz0uVhh4rqWjXiVQ4hNaWAR7gq/uGR/KCDCAt+vgDMcasJzzL9Gi7Fr50lFCAndNq2qPyoRux1TTA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@anomaly/tear-cli-darwin-x64@0.3.1':
+    resolution: {integrity: sha512-UfnIW4Jl4NjVTa9ZRMe+vePyW2xObzuzXmIuV2KkMd8+2xoCYNXomIa03VXFkxo/r3oABjzflv82tFyUGL70VA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@anomaly/tear-cli-linux-arm64@0.3.1':
+    resolution: {integrity: sha512-Icrp4CN5Uo467Su+iG470qGhiHQJbzTFYV/OqPeXwYLbFFhNcm7U9RQc+Z5hDrAmnaogDAQJsSAu2DBNpAxaoA==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@anomaly/tear-cli-linux-x64@0.3.1':
+    resolution: {integrity: sha512-P2Q6m4ExjmyHAJg5l1baQ3yYgYdfPGym9N4KGvQfYrzwVF8OrYCHa9Rw/mopcmMAq79g5FKH6LOnbx4Skq31Fw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@anomaly/tear-cli-win32-arm64@0.3.1':
+    resolution: {integrity: sha512-PpEaPJyjqwEfqYqfIwJTY0Vo33Uzw6g2FV6iuMz9Y0KHMnfnKs8iy4fH80aUMoL+Otr1wrX/Uw+zNvvw8nIuuA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@anomaly/tear-cli-win32-x64@0.3.1':
+    resolution: {integrity: sha512-ADweZJMb5LAh870331xhFwgupLQmW63BqnzgFEpnYCfKxkIfXxfvuOE9U2SkSYJcKSJNIrRMte2CTHsJVnghqQ==}
+    cpu: [x64]
+    os: [win32]
+
+  '@anomaly/tear@0.3.1':
+    resolution: {integrity: sha512-6js2miEDbKt+cd5QjAwKfN1Ume/9AS1daFE5J4DgOX6QBqRVf5TlfLBvwNAkoJP1qrwsjF2pCiomeKPdV7t5pA==}
+    engines: {node: '>=18'}
+    hasBin: true
+    peerDependencies:
+      '@jest/globals': '>=29.0.0'
+      effect: ^4.0.0
+      jest: '>=29.0.0'
+      jest-environment-node: '>=29.0.0'
+      jest-runner: '>=29.0.0'
+      typescript: '>=5.0.0'
+      vitest: '>=1.0.0'
+    peerDependenciesMeta:
+      '@jest/globals':
+        optional: true
+      effect:
+        optional: true
+      jest:
+        optional: true
+      jest-environment-node:
+        optional: true
+      jest-runner:
+        optional: true
+      typescript:
+        optional: true
+      vitest:
+        optional: true
 
   '@fast-csv/format@4.3.1':
     resolution: {integrity: sha512-Ap6KSt0iJlzrivZU4grQzDGGOQ+vN5kvUeOHLF1BE7nWri1auiodgS3SCffvLe1Zvu79tACe1tw3dyBADk1NsA==}
@@ -178,11 +238,6 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
-
-  '@playwright/mcp@0.0.86':
-    resolution: {integrity: sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   '@playwright/test@1.65.2':
     resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
@@ -895,18 +950,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright-core@1.66.0-alpha-2026-11-18:
-    resolution: {integrity: sha512-VQ60tKPjqhf/3tHJGKuQ8Qn6e28Ziorhpmh4DGBZThgQp5geZeyKmuoJF2o/OwQBs5K7LNkhxNbOclBoAicqPg==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   playwright@1.65.2:
     resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
-    engines: {node: '>=20'}
-    hasBin: true
-
-  playwright@1.66.0-alpha-2026-11-18:
-    resolution: {integrity: sha512-otQ+PFujQwUSpcLjoZ1zocwpEEF/5WhsBKaOuZeRhJ3ifjyRJJskKeosaw55WYdJzwlmfugK7OMX/tey1ExhWQ==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1226,6 +1271,34 @@ packages:
 
 snapshots:
 
+  '@anomaly/tear-cli-darwin-arm64@0.3.1':
+    optional: true
+
+  '@anomaly/tear-cli-darwin-x64@0.3.1':
+    optional: true
+
+  '@anomaly/tear-cli-linux-arm64@0.3.1':
+    optional: true
+
+  '@anomaly/tear-cli-linux-x64@0.3.1':
+    optional: true
+
+  '@anomaly/tear-cli-win32-arm64@0.3.1':
+    optional: true
+
+  '@anomaly/tear-cli-win32-x64@0.3.1':
+    optional: true
+
+  '@anomaly/tear@0.3.1(typescript@6.0.3)':
+    optionalDependencies:
+      '@anomaly/tear-cli-darwin-arm64': 0.3.1
+      '@anomaly/tear-cli-darwin-x64': 0.3.1
+      '@anomaly/tear-cli-linux-arm64': 0.3.1
+      '@anomaly/tear-cli-linux-x64': 0.3.1
+      '@anomaly/tear-cli-win32-arm64': 0.3.1
+      '@anomaly/tear-cli-win32-x64': 0.3.1
+      typescript: 6.0.3
+
   '@fast-csv/format@4.3.1':
     dependencies:
       lodash.escaperegexp: 4.1.2
@@ -1301,11 +1374,6 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.97.0':
     optional: true
-
-  '@playwright/mcp@0.0.86':
-    dependencies:
-      playwright: 1.66.0-alpha-2026-11-18
-      playwright-core: 1.66.0-alpha-2026-11-18
 
   '@playwright/test@1.65.2':
     dependencies:
@@ -2055,15 +2123,9 @@ snapshots:
 
   playwright-core@1.65.2: {}
 
-  playwright-core@1.66.0-alpha-2026-11-18: {}
-
   playwright@1.65.2:
     dependencies:
       playwright-core: 1.65.2
-
-  playwright@1.66.0-alpha-2026-11-18:
-    dependencies:
-      playwright-core: 1.66.0-alpha-2026-11-18
 
   possible-typed-array-names@1.1.0: {}
 

@@ -6,6 +6,7 @@
 
 ## Interface
 
+- [`auth-pool.ts`](./auth-pool.ts) 提供 `resolveAuthSnapshotPath`、`isValidAuthSnapshot`、`readAuthSnapshot`、`buildStorageInitScript`、`captureContextAuthSnapshot` 和 `ensureAccountAuthSnapshot`。`AuthSnippetContext` 绑定账号、页面、同源请求和验证码识别。快照固定写入 `.auth/<project>/<account_name>.json`，带 UTC `captured_at` 和独立的 local/session 水合标记。
 - [`accounts.ts`](./accounts.ts)：`loadAccounts`、`groupCasesByAccountBatch`、`AccountEntry`、`AccountBatchResult` — 读取账号切片并按 `(project, account_role)` 分批计算 worker 数。
 - [`ai-diagnose.ts`](./ai-diagnose.ts)：`diagnoseBrokenByNode`、`DiagnoseResult`、`BrokenCaseDiagnoseInput` — 按节点批量诊断 `locator_drift` 用例并预过滤补丁。
 - [`checker.ts`](./checker.ts)：`checkCase`、`checkProjectCases`、`CheckResult`、`CheckViolation` — 单条或项目级 YAML 与 `.spec.ts` 浅层 AST 校验。
@@ -34,11 +35,17 @@
 - [`ai-diagnose.ts:diagnoseBrokenByNode`](./ai-diagnose.ts)：默认关闭（`ai.enabled = false`）；启用时硬受 `max_cases_per_run` 与 `max_tokens_per_run` 限制，且所有补丁须通过 `checkCase` 并保持 `assertHash` 不变。
 - [`graph-builder.ts:buildBusinessGraph`](./graph-builder.ts)：节点覆盖率分母仅计 `nodes.yaml` 已注册节点；路由匹配优先 `<project>.*` 再回退 `shared.*`，未命中路由记入 `candidate_nodes`；忽略自环边与 `excluded_edges`。
 - [`overrides.ts:computeDefectCycles`](./overrides.ts)：用例通过即关闭活跃缺陷周期，后续回归生成新 `cycle_start_run_id` 从而不继承旧周期人工改判；[`overrides.ts:mergeOverrides`](./overrides.ts) 需求改判按 `(case_id, assert_hash)` 生效。
-- [`accounts.ts:groupCasesByAccountBatch`](./accounts.ts)：跳过 `manual` 用例并优先匹配项目专用与 `shared` 账号，`batches[].workers === 匹配账号数`。
+- [`accounts.ts:groupCasesByAccountBatch`](./accounts.ts)：跳过 `manual` 用例并优先匹配项目专用与 `shared` 账号，普通批的 worker 数等于可用账号数。`extra_roles` 用例按项目进入单 worker 批，`caseAccounts` 按用例分配所有角色。
 - [`snippets-hook.ts:resolveSnippetSpecifier`](./snippets-hook.ts)：拒绝 `'..'` 与绝对路径，按 `local`/`package`/`library` 上下文及导入方路径隔离解析 `#snippets/<name>`。
 - [`kb-search.ts:searchKb`](./kb-search.ts)：纯内存建索引，不创建或访问共享盘 SQLite 文件；词条解析支持 `.bak` 回退。
 - [`queue.ts:acquirePollLock`](./queue.ts)：使用排他标志 `'wx'` 创建锁文件，仅在同机 PID 死亡或超出 `staleMs` 时清理残留锁。
 - [`yaml-io.ts:readYamlWithFallback`](./yaml-io.ts)：主文件读取或解析失败时若存在 `.bak` 则告警并回退；[`yaml-io.ts:writeAtomicWithBak`](./yaml-io.ts) 先写 `.tmp` 并备份 `.bak` 后原子 `rename`。
+
+## 登录、校验与复用
+
+- `config.ts` 校验 `auth_ttl_ms`（默认 43200000）、按角色或 `*` 配置的 `auth_snippets` 及 `login_url_pattern`。`schemas.ts` 校验唯一的附加角色、100 至 120000 毫秒的断言超时。`hash.ts` 将超时纳入两项哈希，将排序后的角色纳入内容哈希。
+- `checker.ts` 的 `lintSnippetFile` 与单文件检查共享固定等待、绝对 URL 和 LLM SDK 规则。`snippet-dependencies.ts` 收集传递依赖，`packager.ts` 导出两种收集入口。打包时登录片段同时进入 `snippets/` 与 `kb_delta/snippets/`，坏包携带离线运行依赖，所有入口拒绝 `.auth` 路径段与源码中的会话路径。
+- `kb-sync.ts` 从团队项目元数据生成排除归档用例的 `cases_index.json`。`kb-search.ts` 通过 `includeCases` 检索团队与本地用例，同 ID 优先本地，`nodeFilter` 只筛选用例并在数量限制前生效。
 
 ## Side Effects
 

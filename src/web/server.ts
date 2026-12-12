@@ -92,6 +92,10 @@ function serveSafeFile(
     sendTextError(res, 400, "Invalid path");
     return;
   }
+  if (relPath.split(/[\\/]/).some(seg => seg.toLowerCase() === ".auth")) {
+    sendTextError(res, 403, "Forbidden path");
+    return;
+  }
 
   const resolvedRoot = resolve(rootDir);
   if (!existsSync(resolvedRoot)) {
@@ -122,7 +126,7 @@ function serveSafeFile(
   }
 
   const realRel = relative(realRoot, realTarget);
-  if (realRel.startsWith("..") || isAbsolute(realRel)) {
+  if (realRel.startsWith("..") || isAbsolute(realRel) || realTarget.split(/[\\/]/).some(seg => seg.toLowerCase() === ".auth")) {
     sendTextError(res, 403, "Forbidden symlink path");
     return;
   }
@@ -193,7 +197,7 @@ export async function startServeServer(
             return;
           }
           const segments = decodedRaw.slice("/artifacts/".length).split(/[\\/]/);
-          if (segments.some((seg) => seg === "..")) {
+          if (segments.some((seg) => seg === ".." || seg.toLowerCase() === ".auth")) {
             sendTextError(res, 403, "Forbidden path");
             return;
           }

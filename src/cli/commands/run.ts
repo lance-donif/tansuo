@@ -21,8 +21,10 @@ import {
   type AccountEntry,
 } from "../../core/accounts.ts";
 import { diagnoseBrokenByNode, type BrokenCaseDiagnoseInput } from "../../core/ai-diagnose.ts";
+import { ensureAccountAuthSnapshot } from "../../core/auth-pool.ts";
+import { EnvError } from "../../fixtures/env-error.ts";
 import { classifyFailure, isTimeoutFailure } from "../../core/classifier.ts";
-import { createDefaultConfig, loadConfig, type AitestConfig } from "../../core/config.ts";
+import { createDefaultConfig, loadConfig, parseLoginUrlPattern, type AitestConfig } from "../../core/config.ts";
 import { writeCasesExcel } from "../../core/excel.ts";
 import { computeAssertHash } from "../../core/hash.ts";
 import { computeDefectCycles, mergeOverrides } from "../../core/overrides.ts";
@@ -98,6 +100,8 @@ interface PwStep {
 }
 
 interface PwResult {
+  tracePath?: string;
+  screenshotPath?: string;
   workerIndex?: number;
   status?: "passed" | "failed" | "timedOut" | "skipped" | "interrupted";
   duration?: number;
@@ -126,6 +130,7 @@ interface PwSuiteEntry {
 
 interface PwJsonReport {
   suites?: PwSuiteEntry[];
+  errors?: Array<{ message?: string }>;
 }
 
 interface ParsedDiagnosisAttachment {
@@ -358,6 +363,21 @@ function collectSpecResultsFromReport(
   return byFile;
 }
 
+function attachmentEntries<T>(result: PwResult, name: string): T[] {
+  return (result.attachments ?? []).flatMap(att => {
+    if (att.name !== name) return [];
+    const entries = readAttachmentJson<T[]>(att);
+    return Array.isArray(entries) ? entries : [];
+  });
+}
+
+function matchesLogin(result: PwResult, pattern: string | undefined): boolean {
+  if (!pattern || result.status === "passed") return false;
+  const match = parseLoginUrlPattern(pattern);
+  return attachmentEntries<string>(result, "aitest-navigations").some(url =>
+    typeof match === "string" ? url.includes(match) : match.test(url));
+}
+
 function findFailedStepInfo(
   steps: PwStep[] | undefined,
   caseYaml: CaseYaml,
@@ -403,21 +423,18 @@ function copyCaseEvidence(
   const evidenceDir = join(outDir, "artifacts", caseId);
 
   for (const att of attachments ?? []) {
-    if (!att.path || !existsSync(att.path)) {
-      continue;
-    }
     const name = (att.name ?? "").toLowerCase();
-    if (name === "trace" && !tracePath) {
-      mkdirSync(evidenceDir, { recursive: true });
-      const dest = join(evidenceDir, basename(att.path));
-      cpSync(att.path, dest);
-      tracePath = `artifacts/${caseId}/${basename(att.path)}`;
-    } else if ((name === "screenshot" || att.contentType?.startsWith("image/")) && !screenshotPath) {
-      mkdirSync(evidenceDir, { recursive: true });
-      const dest = join(evidenceDir, basename(att.path));
-      cpSync(att.path, dest);
-      screenshotPath = `artifacts/${caseId}/${basename(att.path)}`;
-    }
+    const trace = name === "trace" || /^auth-\d+-trace$/.test(name);
+    const screenshot = name === "screenshot" || att.contentType?.startsWith("image/");
+    if ((!trace && !screenshot) || (!att.path && !att.body)) continue;
+    mkdirSync(evidenceDir, { recursive: true });
+    const file = att.path ? basename(att.path) : `${basename(name)}.png`;
+    const dest = join(evidenceDir, file);
+    if (att.path) cpSync(att.path, dest);
+    else writeFileSync(dest, Buffer.from(att.body!, "base64"));
+    const rel = `artifacts/${caseId}/${file}`;
+    if (trace && (!tracePath || name === "trace")) tracePath = rel;
+    if (screenshot && (!screenshotPath || name === "screenshot")) screenshotPath = rel;
   }
 
   return { tracePath, screenshotPath };
@@ -495,6 +512,7 @@ async function runPlaywrightBatch(options: {
   casesBySpec: Map<string, DiscoveredCase>;
   snippetsContext: SnippetsModeContext;
   timeoutMs: number;
+  outDir: string;
   workersOverride?: number;
 }): Promise<{
   timedOut: boolean;
@@ -505,6 +523,9 @@ async function runPlaywrightBatch(options: {
     options;
   const baseURL = config.projects[batch.project]?.base_url ?? "";
   const tmpWorkDir = mkdtempSync(join(tmpdir(), "aitest-pw-batch-"));
+  const sumTimeoutMs = Math.max(...Array.from(casesBySpec.values(), dc =>
+    dc.caseYaml.expected.reduce((sum, item) => sum + (item.timeout_ms ?? 0), 0)));
+  const testTimeout = Math.min(timeoutMs, Math.max(120_000, sumTimeoutMs + 30_000));
 
   try {
     const repoNodeModules = join(pkgRoot, "node_modules");
@@ -530,7 +551,7 @@ async function runPlaywrightBatch(options: {
         "export default {",
         `  testDir: ${JSON.stringify(testDir)},`,
         `  workers: ${workersOverride ?? batch.workers},`,
-        `  timeout: ${Math.min(timeoutMs, 120_000)},`,
+        `  timeout: ${testTimeout},`,
         "  retries: 0,",
         `  outputDir: ${JSON.stringify(artifactsDir)},`,
         `  reporter: [["json", { outputFile: ${JSON.stringify(reportPath)} }]],`,
@@ -563,6 +584,9 @@ async function runPlaywrightBatch(options: {
         ...snippetsEnv,
         NODE_OPTIONS: mergedNodeOpts,
         AITEST_ACCOUNTS_JSON: JSON.stringify(batch.accounts),
+        AITEST_CASE_ACCOUNTS_JSON: JSON.stringify(batch.caseAccounts ?? {}),
+        AITEST_AUTH_ROOT_DIR: process.cwd(),
+        AITEST_AUTH_ROLES_JSON: JSON.stringify(Object.keys(config.projects[batch.project]?.auth_snippets ?? {})),
         AITEST_BASE_URL: baseURL,
         AITEST_CAPTCHA_MODEL_PATH: config.captcha_model_path
           ? resolve(config.captcha_model_path)
@@ -573,14 +597,18 @@ async function runPlaywrightBatch(options: {
     );
 
     const resultsBySpec = new Map<string, PwResult>();
+    let stderr = procRes.stderr;
     if (existsSync(reportPath)) {
       const report = readJson<PwJsonReport>(reportPath);
+      for (const error of report.errors ?? []) stderr += `\n${error.message ?? ""}`;
       for (const [specKey, entry] of collectSpecResultsFromReport(report, testDir).entries()) {
+        const dc = Array.from(casesBySpec.values()).find(c => resolve(c.specPath).toLowerCase() === specKey);
+        if (dc) Object.assign(entry.result, copyCaseEvidence(entry.result.attachments, options.outDir, dc.caseYaml.id));
         resultsBySpec.set(specKey, entry.result);
       }
     }
 
-    return { timedOut: procRes.timedOut, resultsBySpec, stderr: procRes.stderr };
+    return { timedOut: procRes.timedOut, resultsBySpec, stderr };
   } finally {
     rmSync(tmpWorkDir, { recursive: true, force: true });
   }
@@ -693,8 +721,8 @@ export async function executeCasesPipeline(
   const brokenDiagnoseInputs: BrokenCaseDiagnoseInput[] = [];
   let runStatus: RunStatus = "completed";
 
-  for (const miss of batchResult.missing) {
-    const dc = discoveredById.get(miss.caseYaml.id)!;
+  function recordEnvFailure(cy: CaseYaml, reason: string) {
+    const dc = discoveredById.get(cy.id)!;
     summaryCases.push({
       case_id: dc.caseYaml.id,
       project: dc.caseYaml.project,
@@ -708,59 +736,80 @@ export async function executeCasesPipeline(
       result: "failed",
       category: "env_error",
       needs_confirm: false,
-      reason: miss.reason,
+      reason,
       duration_ms: 0,
       snippets_used: extractSnippetImports(dc.specSource),
       navigations: [],
     });
   }
+  for (const miss of batchResult.missing) recordEnvFailure(miss.caseYaml, miss.reason);
 
   for (const batch of batchResult.batches) {
-    console.log(
-      `[aitest run] Batch project=${batch.project} role=${batch.accountRole}: ` +
-        `${batch.accounts.length} account(s) -> workers=${batch.workers}, cases=${batch.cases.length}`,
-    );
-
-    const baseURL = options.config.projects[batch.project]?.base_url;
+    const projectConfig = options.config.projects[batch.project];
+    const baseURL = projectConfig?.base_url;
     if (!baseURL) {
       for (const cy of batch.cases) {
-        const dc = discoveredById.get(cy.id)!;
-        summaryCases.push({
-          case_id: dc.caseYaml.id,
-          project: dc.caseYaml.project,
-          node: dc.caseYaml.node,
-          title: dc.caseYaml.title,
-          method: dc.caseYaml.method,
-          priority: dc.caseYaml.priority,
-          owner: dc.caseYaml.owner,
-          assert_hash: dc.assertHash,
-          approved: dc.approved,
-          result: "failed",
-          category: "env_error",
-          needs_confirm: false,
-          reason: `Missing projects.${batch.project}.base_url in aitest.config.yaml`,
-          duration_ms: 0,
-          snippets_used: extractSnippetImports(dc.specSource),
-          navigations: [],
-        });
+        recordEnvFailure(cy, `Missing projects.${batch.project}.base_url in aitest.config.yaml`);
       }
       continue;
     }
 
-    const elapsed = Date.now() - startedAtMs;
-    const remainingMs = options.config.run_timeout_ms - elapsed;
-    if (remainingMs <= 0) {
+    const budget = () => options.config.run_timeout_ms - (Date.now() - startedAtMs);
+    const { snippetsContext, config } = options;
+    const sharedSnippets = join(snippetsContext.kbDir ?? join(config.shared_dir, "meta", "kb"), batch.project, "snippets");
+    const authSnippetsDir = snippetsContext.mode === "package" ? join(snippetsContext.packageDir!, "snippets")
+      : snippetsContext.mode === "library" && existsSync(sharedSnippets) ? sharedSnippets
+      : join(resolve(config.kb_dir), batch.project, "snippets");
+    const mappings = projectConfig.auth_snippets ?? {};
+    const snippetFor = (account: AccountEntry) => mappings[account.role] ?? mappings["*"];
+    async function prewarm(account: AccountEntry, invalidateBefore?: number) {
+      const snippetName = snippetFor(account);
+      if (snippetName) await ensureAccountAuthSnapshot({
+        rootDir: process.cwd(), project: batch.project, baseUrl: baseURL, account,
+        snippetName, snippetsDir: authSnippetsDir, ttlMs: config.auth_ttl_ms, invalidateBefore,
+        browserExecutablePath: config.browser_executable_path && resolve(config.browser_executable_path),
+        captchaModelPath: config.captcha_model_path && resolve(config.captcha_model_path),
+      });
+    }
+    if (budget() <= 0) {
       runStatus = "aborted";
       abortedBatches.push(`${batch.project}:${batch.accountRole}`);
       continue;
     }
 
+    const failures = new Map<AccountEntry, string>();
+    for (const account of batch.accounts) {
+      try {
+        await prewarm(account);
+      } catch (error) {
+        if (!(error instanceof EnvError)) throw error;
+        failures.set(account, error.message);
+      }
+    }
+    batch.accounts = batch.accounts.filter(account => !failures.has(account));
+    batch.workers = Math.min(batch.workers, batch.accounts.length);
     const casesBySpec = new Map<string, DiscoveredCase>();
     for (const cy of batch.cases) {
+      const assigned = batch.caseAccounts?.[cy.id];
+      const failed = assigned && [assigned.primary, ...Object.values(assigned.extras)].find(a => failures.has(a));
+      if (failed || batch.accounts.length === 0) {
+        recordEnvFailure(cy, failures.get(failed!) ?? [...failures.values()].join(", "));
+        continue;
+      }
       const dc = discoveredById.get(cy.id)!;
       casesBySpec.set(resolve(dc.specPath), dc);
     }
-
+    if (!casesBySpec.size) continue;
+    console.log(`[aitest run] Batch project=${batch.project} role=${batch.accountRole}: ` +
+      `${batch.accounts.length} account(s) -> workers=${batch.workers}, cases=${casesBySpec.size}`);
+    const batchStartedAt = Date.now();
+    const remainingMs = budget();
+    if (remainingMs <= 0) {
+      runStatus = "aborted";
+      abortedBatches.push(`${batch.project}:${batch.accountRole}`);
+      for (const dc of casesBySpec.values()) recordEnvFailure(dc.caseYaml, "Prewarm exceeded run_timeout_ms");
+      continue;
+    }
     const pwRun = await runPlaywrightBatch({
       pkgRoot,
       config: options.config,
@@ -768,6 +817,7 @@ export async function executeCasesPipeline(
       casesBySpec,
       snippetsContext: options.snippetsContext,
       timeoutMs: remainingMs,
+      outDir: options.outDir,
     });
 
     if (pwRun.timedOut) {
@@ -778,27 +828,43 @@ export async function executeCasesPipeline(
     for (const [specPath, dc] of casesBySpec.entries()) {
       let pwResult = pwRun.resultsBySpec.get(specPath.toLowerCase());
 
-      // Timeout single-worker retry before classification
-      if (
-        pwResult &&
-        isTimeoutFailure({
+      let expired = false;
+      if (pwResult && pwResult.status !== "passed") {
+        const assignment = batch.caseAccounts?.[dc.caseYaml.id] ?? {
+          primary: batch.accounts[(pwResult.workerIndex ?? 0) % batch.accounts.length], extras: {},
+        };
+        const assigned = [assignment.primary, ...Object.values(assignment.extras)];
+        const pattern = assigned.some(snippetFor) ? projectConfig.login_url_pattern : undefined;
+        let retry = false;
+        if (matchesLogin(pwResult, pattern)) {
+          expired = true;
+          try {
+            for (const account of assigned) await prewarm(account, batchStartedAt);
+            retry = true;
+          } catch (error) {
+            if (!(error instanceof EnvError)) throw error;
+            recordEnvFailure(dc.caseYaml, error.message);
+            continue;
+          }
+        } else if (isTimeoutFailure({
           status: pwResult.status === "skipped" || !pwResult.status ? "interrupted" : pwResult.status,
           errorMessage: pwResult.error?.message,
-        })
-      ) {
-        const singleMap = new Map<string, DiscoveredCase>([[specPath, dc]]);
-        const retryRun = await runPlaywrightBatch({
-          pkgRoot,
-          config: options.config,
-          batch: { ...batch, cases: [dc.caseYaml], workers: 1 },
-          casesBySpec: singleMap,
-          snippetsContext: options.snippetsContext,
-          timeoutMs: Math.min(options.config.run_timeout_ms, 120_000),
-          workersOverride: 1,
-        });
-        const retried = retryRun.resultsBySpec.get(specPath.toLowerCase());
-        if (retried) {
+        })) {
+          retry = true;
+        }
+        if (retry && budget() > 0) {
+          const retryRun = await runPlaywrightBatch({
+            pkgRoot, config, snippetsContext, outDir: options.outDir, workersOverride: 1, timeoutMs: budget(),
+            casesBySpec: new Map([[specPath, dc]]),
+            batch: { ...batch, cases: [dc.caseYaml], accounts: assigned, caseAccounts: { [dc.caseYaml.id]: assignment } },
+          });
+          const retried = retryRun.resultsBySpec.get(specPath.toLowerCase());
+          if (!retried) {
+            recordEnvFailure(dc.caseYaml, retryRun.stderr.trim() || "Playwright retry did not produce a result");
+            continue;
+          }
           pwResult = retried;
+          expired = matchesLogin(retried, pattern);
         }
       }
 
@@ -828,18 +894,12 @@ export async function executeCasesPipeline(
       }
 
       const attachments = pwResult.attachments ?? [];
-      let navigations: string[] = [];
-      let navFailures: ParsedNavFailure[] = [];
+      const navigations = [...new Set(attachmentEntries<string>(pwResult, "aitest-navigations"))];
+      const navFailures = attachmentEntries<ParsedNavFailure>(pwResult, "aitest-nav-failures");
       let failedDiagnosis: ParsedDiagnosisAttachment | undefined;
 
       for (const att of attachments) {
-        if (att.name === "aitest-navigations") {
-          const parsedNav = readAttachmentJson<string[]>(att);
-          if (Array.isArray(parsedNav)) navigations = parsedNav;
-        } else if (att.name === "aitest-nav-failures") {
-          const parsedFail = readAttachmentJson<ParsedNavFailure[]>(att);
-          if (Array.isArray(parsedFail)) navFailures = parsedFail;
-        } else if (att.name === "aitest-assert-diagnosis") {
+        if (att.name === "aitest-assert-diagnosis") {
           const diag = readAttachmentJson<ParsedDiagnosisAttachment>(att);
           if (diag && diag.passed === false) {
             failedDiagnosis = diag;
@@ -847,7 +907,7 @@ export async function executeCasesPipeline(
         }
       }
 
-      const { tracePath, screenshotPath } = copyCaseEvidence(attachments, options.outDir, dc.caseYaml.id);
+      const { tracePath, screenshotPath } = pwResult;
 
       if (pwResult.status === "passed") {
         summaryCases.push({
@@ -901,8 +961,8 @@ export async function executeCasesPipeline(
         errorMessage: errMessage,
         failedStepNo: failedDiagnosis?.step ?? stepInfo.failedStepNo,
         failedStepKind: failedDiagnosis ? "assert" : stepInfo.failedStepKind,
-        isEnvError: errName === "EnvError",
-        isSnippetRuntimeError: isSnippetRuntime,
+        isEnvError: expired || errName === "EnvError",
+        isSnippetRuntimeError: !expired && isSnippetRuntime,
         isMainNavigationOrCoreRequestFailure: hasMainNavFailure,
         diagnosticCountZero: failedDiagnosis?.countZero,
         apiStatus: failedDiagnosis?.statusCode,
@@ -929,6 +989,8 @@ export async function executeCasesPipeline(
           yamlPath: dc.yamlPath,
           specPath: dc.specPath,
           snippetsDir: dc.snippetsDir,
+          authSnippetsDir,
+          authSnippets: [...new Set(Object.values(mappings))],
           approvalPath: dc.approvalPath,
         });
         brokenZipPath = zipOut;

@@ -5,9 +5,11 @@ bundles/
 *.tsbuildinfo
 
 # Test & runtime outputs
+.auth/
 out/
 playwright-report/
 test-results/
+.tear-failures/
 *.tmp
 *.tmp.*
 *.log

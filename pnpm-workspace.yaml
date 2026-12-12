@@ -2,3 +2,10 @@ allowBuilds:
   onnxruntime-node: true
 minimumReleaseAgeExclude:
   - '@types/node@24.19.5'
+  - '@anomaly/tear-cli-darwin-arm64@0.3.1'
+  - '@anomaly/tear-cli-darwin-x64@0.3.1'
+  - '@anomaly/tear-cli-linux-arm64@0.3.1'
+  - '@anomaly/tear-cli-linux-x64@0.3.1'
+  - '@anomaly/tear-cli-win32-arm64@0.3.1'
+  - '@anomaly/tear-cli-win32-x64@0.3.1'
+  - '@anomaly/tear@0.3.1'

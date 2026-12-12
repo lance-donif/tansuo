@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import ts from "typescript";
+import { collectTransitiveSnippets } from "./snippet-dependencies.ts";
 import { computeAssertHash } from "./hash.ts";
 import {
   formatAjvErrors,
@@ -35,6 +36,7 @@ export interface CheckCaseOptions {
 }
 
 export interface CheckProjectOptions {
+  kbDir?: string;
   project?: string;
   requireApproval?: boolean;
 }
@@ -213,6 +215,86 @@ function actionStepReturnsLocator(stepCall: ts.CallExpression): boolean {
   return returnsLocator;
 }
 
+function checkDeterministicNode(sourceFile: ts.SourceFile, node: ts.Node, violations: CheckViolation[]) {
+  if (ts.isCallExpression(node)) {
+    const expr = node.expression;
+    const name = ts.isPropertyAccessExpression(expr) ? expr.name.text :
+      ts.isElementAccessExpression(expr) ? getStaticString(expr.argumentExpression) : undefined;
+    if (name === "waitForTimeout") {
+      violations.push({ rule: "wait_for_timeout_forbidden", message: "Use a web-first assertion instead of waitForTimeout.",
+        ...getLocation(sourceFile, node) });
+    }
+  }
+  // 1. Banned LLM SDK imports
+  if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+    const mod = node.moduleSpecifier.text;
+    if (isBannedLlmSpecifier(mod)) {
+      violations.push({
+        rule: "forbidden_llm_sdk",
+        message: `Forbidden LLM SDK import "${mod}" in deterministic test script.`,
+        ...getLocation(sourceFile, node),
+      });
+    }
+  }
+
+  if (
+    ts.isCallExpression(node) &&
+    ((ts.isIdentifier(node.expression) && node.expression.text === "require") ||
+      node.expression.kind === ts.SyntaxKind.ImportKeyword)
+  ) {
+    const mod = getStaticString(node.arguments[0]);
+    if (mod && isBannedLlmSpecifier(mod)) {
+      violations.push({
+        rule: "forbidden_llm_sdk",
+        message: `Forbidden LLM SDK import "${mod}" in deterministic test script.`,
+        ...getLocation(sourceFile, node),
+      });
+    }
+  }
+
+  // 2. Forbid absolute http:// or https:// URLs in string/template literals
+  if (
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    ts.isTemplateHead(node) ||
+    ts.isTemplateMiddle(node) ||
+    ts.isTemplateTail(node)
+  ) {
+    if (/https?:\/\//i.test(node.text)) {
+      violations.push({
+        rule: "absolute_url_forbidden",
+        message: `Absolute URL "${node.text}" is forbidden; use relative paths with baseURL.`,
+        ...getLocation(sourceFile, node),
+      });
+    }
+  }
+
+}
+
+export function lintSnippetFile(filePath: string, source = readFileSync(filePath, "utf8")): CheckViolation[] {
+  const ast = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const violations: CheckViolation[] = [];
+  function visit(node: ts.Node) {
+    checkDeterministicNode(ast, node, violations);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return violations.map(v => ({ ...v, message: filePath + ": " + v.message }));
+}
+
+export function checkReferencedSnippets(result: CheckResult, specPath: string, snippetsDir: string): CheckResult {
+  if (existsSync(specPath)) {
+    try {
+      for (const snippet of collectTransitiveSnippets(specPath, snippetsDir)) {
+        result.violations.push(...lintSnippetFile(snippet.filePath, snippet.content));
+      }
+    } catch (error) {
+      result.violations.push({ rule: "snippet_resolution", message: String(error) });
+    }
+  }
+  return { ...result, ok: result.violations.length === 0 };
+}
+
 /**
  * Performs shallow AST and structural validation on a single case YAML + `.spec.ts` pair.
  */
@@ -314,49 +396,7 @@ export function checkCase(
   }
 
   const visit = (node: ts.Node, ctx: TraversalContext): void => {
-    // 1. Banned LLM SDK imports
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const mod = node.moduleSpecifier.text;
-      if (isBannedLlmSpecifier(mod)) {
-        violations.push({
-          rule: "forbidden_llm_sdk",
-          message: `Forbidden LLM SDK import "${mod}" in deterministic test script.`,
-          ...getLocation(sourceFile, node),
-        });
-      }
-    }
-
-    if (
-      ts.isCallExpression(node) &&
-      ((ts.isIdentifier(node.expression) && node.expression.text === "require") ||
-        node.expression.kind === ts.SyntaxKind.ImportKeyword)
-    ) {
-      const mod = getStaticString(node.arguments[0]);
-      if (mod && isBannedLlmSpecifier(mod)) {
-        violations.push({
-          rule: "forbidden_llm_sdk",
-          message: `Forbidden LLM SDK import "${mod}" in deterministic test script.`,
-          ...getLocation(sourceFile, node),
-        });
-      }
-    }
-
-    // 2. Forbid absolute http:// or https:// URLs in string/template literals
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node)
-    ) {
-      if (/https?:\/\//i.test(node.text)) {
-        violations.push({
-          rule: "absolute_url_forbidden",
-          message: `Absolute URL "${node.text}" is forbidden; use relative paths with baseURL.`,
-          ...getLocation(sourceFile, node),
-        });
-      }
-    }
+    checkDeterministicNode(sourceFile, node, violations);
 
     // 3. Forbid cross-step let/var outside test.step (and outside afterEach)
     if (ts.isVariableStatement(node)) {
@@ -692,13 +732,11 @@ export function checkProjectCases(
         }
       }
 
-      results.push(
-        checkCase(caseYaml, specSource, {
-          filePath: yamlPath,
-          approval,
-          requireApproval: options?.requireApproval,
-        }),
-      );
+      const result = checkCase(caseYaml, specSource, {
+        filePath: yamlPath, approval, requireApproval: options?.requireApproval,
+      });
+      results.push(options?.kbDir && caseYaml.automation !== "manual"
+        ? checkReferencedSnippets(result, specPath, join(options.kbDir, projectName, "snippets")) : result);
     }
   }
 

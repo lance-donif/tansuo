@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { checkCase, checkProjectCases, type CheckResult } from "../../core/checker.ts";
+import { createDefaultConfig, loadConfig } from "../../core/config.ts";
+import { checkCase, checkReferencedSnippets, checkProjectCases, type CheckResult } from "../../core/checker.ts";
 import { formatAjvErrors, validateApprovalJson, type ApprovalJson, type CaseYaml } from "../../core/schemas.ts";
 import { readJson, readYamlWithFallback } from "../../core/yaml-io.ts";
 
@@ -8,6 +9,7 @@ function loadSingleCheckTarget(
   target: string,
   rootDir: string,
   requireApproval: boolean,
+  kbDir: string,
 ): CheckResult {
   let yamlPath: string;
   let projectHint: string | undefined;
@@ -62,17 +64,19 @@ function loadSingleCheckTarget(
     approval = parsed;
   }
 
-  return checkCase(caseYaml, specSource, {
+  const result = checkCase(caseYaml, specSource, {
     filePath: yamlPath,
     approval,
     requireApproval,
   });
+  return caseYaml.automation === "manual" ? result :
+    checkReferencedSnippets(result, specPath, join(kbDir, projectName, "snippets"));
 }
 
 /**
  * Executes `aitest check` for a single case (`<project>/<case_id>` or `.yaml`) or all cases.
  */
-export async function runCheckCommand(args: string[], _configPath: string): Promise<number> {
+export async function runCheckCommand(args: string[], configPath: string): Promise<number> {
   let rootDir = process.cwd();
   let project: string | undefined;
   let requireApproval = false;
@@ -106,9 +110,13 @@ export async function runCheckCommand(args: string[], _configPath: string): Prom
     }
   }
 
+  const localConfig = join(rootDir, "aitest.config.yaml");
+  const file = existsSync(configPath) ? configPath : localConfig;
+  const config = existsSync(file) ? loadConfig(file) : createDefaultConfig();
+  const kbDir = resolve(rootDir, config.kb_dir);
   const results: CheckResult[] = target
-    ? [loadSingleCheckTarget(target, rootDir, requireApproval)]
-    : checkProjectCases(rootDir, { project, requireApproval });
+    ? [loadSingleCheckTarget(target, rootDir, requireApproval, kbDir)]
+    : checkProjectCases(rootDir, { project, requireApproval, kbDir });
 
   if (jsonOutput) {
     console.log(JSON.stringify(results, null, 2));

@@ -219,6 +219,11 @@ function buildMatcherArgs(matcher: string, resolvedValue: unknown): unknown[] {
   return [resolvedValue];
 }
 
+const optionsOnlyMatchers = new Set([
+  "toBeVisible", "toBeHidden", "toBeAttached", "toBeEnabled", "toBeDisabled",
+  "toBeChecked", "toBeEditable", "toBeEmpty", "toBeFocused", "toBeInViewport",
+]);
+
 async function runUiExpected(
   locator: Locator,
   item: CaseExpected,
@@ -229,8 +234,19 @@ async function runUiExpected(
       ? locator.locator(item.target)
       : locator;
   const resolvedValue = substituteTestPrefix(item.value, testPrefix);
-  const { fn, owner } = resolveMatcherTarget(expect(targetLocator), item.matcher);
   const args = buildMatcherArgs(item.matcher, resolvedValue);
+  let matcher = item.matcher;
+  if (item.timeout_ms !== undefined) {
+    const name = matcher.replace(/^not\./, "");
+    const optionsOnly = optionsOnlyMatchers.has(name);
+    if (optionsOnly && resolvedValue === false) {
+      matcher = matcher.startsWith("not.") ? name : `not.${name}`;
+    }
+    const index = optionsOnly ? 0 : ["toHaveAttribute", "toHaveCSS", "toHaveJSProperty"].includes(name) ? 2 : 1;
+    const options = args[index];
+    args[index] = { ...(typeof options === "object" ? options : {}), timeout: item.timeout_ms };
+  }
+  const { fn, owner } = resolveMatcherTarget(expect(targetLocator), matcher);
   await (fn.apply(owner, args) as Promise<void>);
 }
 

@@ -25,9 +25,15 @@
 - [`graph.ts:loadFullSummariesFromDir`](./graph.ts) 仅采集 `run_type === 'full'` 的有效 `summary.json`；`nodes.yaml` 读取支持 `.bak` 回退。
 - [`pack.ts:runPackCommand`](./pack.ts) 跳过 `automation: 'manual'` 用例并打印跳过数量，要求所有自动化用例已通过 `checkCase` 与审批校验。
 - [`poll.ts:runPollCommand`](./poll.ts) 必须配置 `shared_dir`；通过 `acquirePollLock(lockPath, run_timeout_ms * 2)` 互斥，锁被存活进程占用时普通模式退出 `0`、`--full` 模式改为向 `queue/` 原子投递定时全库任务；`processing/` 崩溃恢复累计超过 `2` 次记为 `interrupted`。
-- [`run.ts:executeCasesPipeline`](./run.ts) 按 `(project, account_role)` 分批，缺账号或 `base_url` 时标记为 `env_error` 而不阻断其它批次；超时先单 worker 重试一次；`afterEach` 清理失败不覆盖主体失败归类；存在 `suspected_bug` 返回退出码 `2`，其余失败或 `aborted` 返回 `1`，全通过返回 `0`。
+- [`run.ts:executeCasesPipeline`](./run.ts) 按 `(project, account_role)` 分批，缺账号或 `base_url` 时标记为 `env_error` 而不阻断其它批次；配置登录片段且导航命中 `login_url_pattern` 时优先重登，否则超时触发单条重试，两条路径均锁定原账号；`afterEach` 清理失败不覆盖主体失败归类；存在 `suspected_bug` 返回退出码 `2`，其余失败或 `aborted` 返回 `1`，全通过返回 `0`。
 - [`serve.ts:runServeCommand`](./serve.ts) 本地重跑回调强制以 `--run-type rerun --trigger manual` 调用 `runRunCommand`。
 - [`sync.ts:runSyncCommand`](./sync.ts) 未配置 `shared_dir` 时按纯本地模式返回 `0`；配置后若共享目录不可达返回 `1`。
+
+## 会话池与知识检索
+
+- `run` 按角色预热后记录批次起点，从并发批移除预热失败账号。多角色用例单独串行，缺少所需会话的用例记为 `env_error`。失效重试仅刷新批次开始前的快照，重新跳回登录页时记为环境错误。长 UI 断言的预算还受整次运行剩余时间约束。
+- `check --root <dir>` 同时检查当前用例引用的传递片段。`pack` 将项目登录片段及依赖放入运行包与知识增量。`poll` 试跑使用包内片段，队列和全库回放使用 `meta/kb/<project>/snippets/`，缺目录时使用本地项目知识库。
+- `sync` 写入团队用例索引并报告 `casesIndexed`。`kb-search <project> "<关键词>" --include-cases --node <node_id>` 同时返回本地和团队用例，以及项目内的公共词条、组件和片段。
 
 ## Side Effects
 

@@ -3,14 +3,17 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import AdmZip from "adm-zip";
-import { checkCase } from "./checker.ts";
-import { computeAssertHash } from "./hash.ts";
+import ts from "typescript";
+import { checkCase, lintSnippetFile } from "./checker.ts";
+import { collectTransitiveSnippets, collectTransitiveSnippetsFromNames, type CollectedSnippet } from "./snippet-dependencies.ts";
+export { collectTransitiveSnippets, collectTransitiveSnippetsFromNames, type CollectedSnippet };
 import {
   assertValid,
   validateApprovalJson,
@@ -20,17 +23,14 @@ import {
   type CaseYaml,
   type ManifestJson,
 } from "./schemas.ts";
-import { extractSnippetImports } from "./snippets-hook.ts";
 import { readJson, readYamlWithFallback } from "./yaml-io.ts";
 
-export interface CollectedSnippet {
-  name: string;
-  fileName: string;
-  filePath: string;
-  content: string;
+interface AuthSnippetOptions {
+  authSnippets?: string[];
+  authSnippetsDir?: string;
 }
 
-export interface PackOptions {
+export interface PackOptions extends AuthSnippetOptions {
   rootDir?: string;
   casesDir?: string;
   approvalsDir?: string;
@@ -60,7 +60,7 @@ export interface UnpackResult {
   extractedFiles: string[];
 }
 
-export interface ExportBrokenCaseOptions {
+export interface ExportBrokenCaseOptions extends AuthSnippetOptions {
   outputZipPath: string;
   project: string;
   caseId: string;
@@ -87,14 +87,6 @@ export function getInstalledPlaywrightVersion(): string {
   return "1.65.2";
 }
 
-function normalizeSnippetFileName(snippetName: string): string {
-  const clean = snippetName.replace(/^\/+/, "");
-  if (clean.endsWith(".ts") || clean.endsWith(".mts") || clean.endsWith(".js") || clean.endsWith(".mjs")) {
-    return clean;
-  }
-  return `${clean}.ts`;
-}
-
 function ensureInsideDir(baseDir: string, targetPath: string, label: string): void {
   const rel = relative(resolve(baseDir), resolve(targetPath));
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
@@ -102,53 +94,35 @@ function ensureInsideDir(baseDir: string, targetPath: string, label: string): vo
   }
 }
 
-/**
- * Recursively collects `#snippets/<name>` modules referenced by `entrySpecPath`
- * (and transitively by those snippets) from `snippetsDir`.
- */
-export function collectTransitiveSnippets(
-  entrySpecPath: string,
-  snippetsDir: string,
-): CollectedSnippet[] {
-  const entrySource = readFileSync(entrySpecPath, "utf8");
-  const queue = extractSnippetImports(entrySource);
-  const visited = new Map<string, CollectedSnippet>();
-
-  while (queue.length > 0) {
-    const snippetName = queue.shift()!;
-    if (visited.has(snippetName)) {
-      continue;
-    }
-    if (snippetName.includes("..") || isAbsolute(snippetName)) {
-      throw new Error(`Invalid snippet reference "#snippets/${snippetName}"`);
-    }
-
-    const fileName = normalizeSnippetFileName(snippetName);
-    const snippetPath = join(snippetsDir, fileName);
-    ensureInsideDir(snippetsDir, snippetPath, `snippet "${snippetName}"`);
-
-    if (!existsSync(snippetPath)) {
-      throw new Error(
-        `Missing referenced snippet "#snippets/${snippetName}" at "${snippetPath}"`,
-      );
-    }
-
-    const content = readFileSync(snippetPath, "utf8");
-    visited.set(snippetName, {
-      name: snippetName,
-      fileName,
-      filePath: snippetPath,
-      content,
-    });
-
-    for (const nested of extractSnippetImports(content)) {
-      if (!visited.has(nested)) {
-        queue.push(nested);
-      }
-    }
+function guardAuthPath(path: string) {
+  if (path.split(/[/\\]/).some(seg => seg.toLowerCase() === ".auth")) {
+    throw new Error("Cannot package an .auth path: " + path);
   }
+}
 
-  return Array.from(visited.values()).sort((a, b) => a.name.localeCompare(b.name));
+function addPackageFile(zip: AdmZip, entry: string, content: Buffer, sourcePath?: string) {
+  guardAuthPath(entry);
+  if (sourcePath) {
+    guardAuthPath(sourcePath);
+    guardAuthPath(realpathSync(sourcePath));
+  }
+  if (/\.(?:[cm]?[jt]sx?)$/i.test(entry)) {
+    const ast = ts.createSourceFile(entry, content.toString("utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    function visit(node: ts.Node) {
+      if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
+          && /(?:^|[/\\])\.auth(?:[/\\]|$)/i.test(node.text)) {
+        throw new Error("Cannot package a source reference to .auth in " + entry);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+  }
+  zip.addFile(entry, content);
+}
+
+function validateSnippet(file: string, source: string) {
+  const errors = lintSnippetFile(file, source);
+  if (errors.length) throw new Error(errors.map(v => "[" + v.rule + "] " + v.message).join("\\n"));
 }
 
 function writeZipAtomic(zip: AdmZip, finalZipPath: string): void {
@@ -277,9 +251,9 @@ export function packCases(options: PackOptions): PackResult {
       allSnippets.set(snip.fileName, snip);
     }
 
-    zip.addFile(`cases/${options.project}/${caseYaml.id}.yaml`, readFileSync(yamlPath));
-    zip.addFile(`cases/${options.project}/${caseYaml.id}.spec.ts`, Buffer.from(specSource, "utf8"));
-    zip.addFile(`approvals/${options.project}/${caseYaml.id}.json`, readFileSync(approvalPath));
+    addPackageFile(zip, `cases/${options.project}/${caseYaml.id}.yaml`, readFileSync(yamlPath), yamlPath);
+    addPackageFile(zip, `cases/${options.project}/${caseYaml.id}.spec.ts`, Buffer.from(specSource), specPath);
+    addPackageFile(zip, `approvals/${options.project}/${caseYaml.id}.json`, readFileSync(approvalPath), approvalPath);
     packedCaseIds.push(caseYaml.id);
   }
 
@@ -289,16 +263,25 @@ export function packCases(options: PackOptions): PackResult {
     );
   }
 
-  for (const snip of allSnippets.values()) {
-    zip.addFile(`snippets/${snip.fileName}`, Buffer.from(snip.content, "utf8"));
+  const auth = collectTransitiveSnippetsFromNames(options.authSnippets ?? [], options.authSnippetsDir ?? snippetsDir);
+  for (const snippet of auth) allSnippets.set(snippet.fileName, snippet);
+  for (const snippet of allSnippets.values()) {
+    validateSnippet(snippet.filePath, snippet.content);
+    addPackageFile(zip, `snippets/${snippet.fileName}`, Buffer.from(snippet.content), snippet.filePath);
   }
 
   const kbDeltaFiles = options.kbDeltaDir ? collectKbDeltaFiles(options.kbDeltaDir) : [];
-  for (const deltaFile of kbDeltaFiles) {
-    zip.addFile(deltaFile.relPath, readFileSync(deltaFile.fullPath));
+  const explicit = new Set(kbDeltaFiles.map(file => file.relPath));
+  for (const file of kbDeltaFiles) {
+    const content = readFileSync(file.fullPath);
+    if (file.relPath.startsWith("kb_delta/snippets/")) validateSnippet(file.fullPath, content.toString("utf8"));
+    addPackageFile(zip, file.relPath, content, file.fullPath);
   }
-
-  const hasKbDelta = kbDeltaFiles.length > 0;
+  for (const snippet of auth) {
+    const entry = `kb_delta/snippets/${snippet.fileName}`;
+    if (!explicit.has(entry)) addPackageFile(zip, entry, Buffer.from(snippet.content), snippet.filePath);
+  }
+  const hasKbDelta = kbDeltaFiles.length > 0 || auth.length > 0;
   const manifest: ManifestJson = {
     schema_version: 1,
     playwright_version: options.playwrightVersion ?? getInstalledPlaywrightVersion(),
@@ -339,6 +322,7 @@ export function unpackPackage(zipPath: string, targetDir: string): UnpackResult 
 
   const extractedFiles: string[] = [];
   for (const entry of zip.getEntries()) {
+    guardAuthPath(entry.entryName);
     const cleanEntry = normalize(entry.entryName).replaceAll("\\", "/").replace(/^\/+/, "");
     if (!cleanEntry || cleanEntry.includes("..") || isAbsolute(cleanEntry)) {
       throw new Error(`Unsafe zip entry path rejected: "${entry.entryName}"`);
@@ -384,23 +368,15 @@ export function exportBrokenCaseZip(opts: ExportBrokenCaseOptions): string {
   const zip = new AdmZip();
   const yamlContent = readFileSync(opts.yamlPath, "utf8");
   const specContent = readFileSync(opts.specPath, "utf8");
-  const snippets = existsSync(opts.snippetsDir)
-    ? collectTransitiveSnippets(opts.specPath, opts.snippetsDir)
-    : [];
-
-  zip.addFile(`cases/${opts.project}/${opts.caseId}.yaml`, Buffer.from(yamlContent, "utf8"));
-  zip.addFile(`cases/${opts.project}/${opts.caseId}.spec.ts`, Buffer.from(specContent, "utf8"));
-
+  const snippets = collectTransitiveSnippets(opts.specPath, opts.snippetsDir);
+  const auth = collectTransitiveSnippetsFromNames(opts.authSnippets ?? [], opts.authSnippetsDir ?? opts.snippetsDir);
+  addPackageFile(zip, `cases/${opts.project}/${opts.caseId}.yaml`, Buffer.from(yamlContent), opts.yamlPath);
+  addPackageFile(zip, `cases/${opts.project}/${opts.caseId}.spec.ts`, Buffer.from(specContent), opts.specPath);
   if (opts.approvalPath && existsSync(opts.approvalPath)) {
-    zip.addFile(`approvals/${opts.project}/${opts.caseId}.json`, readFileSync(opts.approvalPath));
-  } else {
-    // Synthesize placeholder approval metadata only if none was provided on disk? No: omit if absent.
-    // Wait: computeAssertHash can be verified against YAML/spec directly by caller if needed.
-    void computeAssertHash;
+    addPackageFile(zip, `approvals/${opts.project}/${opts.caseId}.json`, readFileSync(opts.approvalPath), opts.approvalPath);
   }
-
-  for (const snip of snippets) {
-    zip.addFile(`snippets/${snip.fileName}`, Buffer.from(snip.content, "utf8"));
+  for (const snip of [...snippets, ...auth]) {
+    addPackageFile(zip, `snippets/${snip.fileName}`, Buffer.from(snip.content), snip.filePath);
   }
 
   for (const extra of opts.extraFiles ?? []) {
@@ -409,7 +385,7 @@ export function exportBrokenCaseZip(opts: ExportBrokenCaseOptions): string {
       throw new Error(`Invalid extra file zip path "${extra.zipEntryPath}"`);
     }
     const buf = typeof extra.content === "string" ? Buffer.from(extra.content, "utf8") : extra.content;
-    zip.addFile(cleanPath, buf);
+    addPackageFile(zip, cleanPath, buf);
   }
 
   const manifest: ManifestJson = {

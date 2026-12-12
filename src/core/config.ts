@@ -4,6 +4,8 @@ import { readYamlWithFallback, type FallbackReadOptions } from "./yaml-io.ts";
 
 export interface ProjectConfig {
   base_url: string;
+  auth_snippets?: Record<string, string>;
+  login_url_pattern?: string;
 }
 
 export interface ServeConfig {
@@ -40,6 +42,7 @@ export interface AitestConfig {
   account_pool_slice: string;
   browser_executable_path: string;
   captcha_model_path: string;
+  auth_ttl_ms: number;
   run_timeout_ms: number;
   retention_full_runs: number;
   approvers: string[];
@@ -61,6 +64,7 @@ export function createDefaultConfig(): AitestConfig {
     account_pool_slice: "default",
     browser_executable_path: "",
     captcha_model_path: "./models/captcha.onnx",
+    auth_ttl_ms: 43_200_000,
     run_timeout_ms: 1_800_000,
     retention_full_runs: 30,
     approvers: [],
@@ -100,6 +104,12 @@ export const aitestConfigSchema: SchemaObject = {
         required: ["base_url"],
         properties: {
           base_url: { type: "string", minLength: 1 },
+          auth_snippets: {
+            type: "object",
+            propertyNames: { type: "string", minLength: 1 },
+            additionalProperties: { type: "string", minLength: 1 },
+          },
+          login_url_pattern: { type: "string", minLength: 1 },
         },
       },
     },
@@ -111,6 +121,7 @@ export const aitestConfigSchema: SchemaObject = {
     account_pool_slice: { type: "string", minLength: 1 },
     browser_executable_path: { type: "string" },
     captcha_model_path: { type: "string" },
+    auth_ttl_ms: { type: "integer", minimum: 1 },
     run_timeout_ms: { type: "integer", minimum: 1 },
     retention_full_runs: { type: "integer", minimum: 1 },
     approvers: {
@@ -180,9 +191,17 @@ function assertHttpUrl(value: string, fieldName: string): void {
   }
 }
 
-/**
- * Validates a raw parsed config object and fills all omitted fields with defaults.
- */
+/** Slash-delimited patterns are regexes. Other values match URL substrings. */
+export function parseLoginUrlPattern(pattern: string): RegExp | string {
+  const literal = /^\/(.*)\/([a-z]*)$/i.exec(pattern);
+  if (!literal) return pattern;
+  try {
+    return new RegExp(literal[1], literal[2]);
+  } catch (cause) {
+    throw new Error(`Invalid login_url_pattern: ${pattern}`, { cause });
+  }
+}
+
 export function resolveConfigDefaults(raw: unknown): AitestConfig {
   if (!validateRawConfig(raw)) {
     throw new Error(`Invalid aitest config: ${formatAjvErrors(validateRawConfig.errors)}`);
@@ -193,7 +212,17 @@ export function resolveConfigDefaults(raw: unknown): AitestConfig {
   if (raw.projects) {
     for (const [projectName, projectCfg] of Object.entries(raw.projects)) {
       assertHttpUrl(projectCfg.base_url, `projects.${projectName}.base_url`);
-      projects[projectName] = { base_url: projectCfg.base_url };
+      if (projectCfg.login_url_pattern) parseLoginUrlPattern(projectCfg.login_url_pattern);
+      projects[projectName] = { ...projectCfg };
+      if (projectCfg.auth_snippets) {
+        projects[projectName].auth_snippets = Object.fromEntries(
+          Object.entries(projectCfg.auth_snippets).map(([role, specifier]) => {
+            const name = specifier.replace(/^#snippets\//, "");
+            if (!name) throw new Error(`Empty auth snippet for ${projectName}/${role}`);
+            return [role, name];
+          }),
+        );
+      }
     }
   }
 
@@ -208,6 +237,7 @@ export function resolveConfigDefaults(raw: unknown): AitestConfig {
     account_pool_slice: raw.account_pool_slice ?? defaults.account_pool_slice,
     browser_executable_path: raw.browser_executable_path ?? defaults.browser_executable_path,
     captcha_model_path: raw.captcha_model_path ?? defaults.captcha_model_path,
+    auth_ttl_ms: raw.auth_ttl_ms ?? defaults.auth_ttl_ms,
     run_timeout_ms: raw.run_timeout_ms ?? defaults.run_timeout_ms,
     retention_full_runs: raw.retention_full_runs ?? defaults.retention_full_runs,
     approvers: raw.approvers ? [...raw.approvers] : defaults.approvers,

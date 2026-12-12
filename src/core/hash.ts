@@ -153,20 +153,21 @@ export function computeAssertHash(caseYaml: CaseYaml, specSource: string): strin
     kind: s.kind,
   }));
 
-  const normalizedExpected = caseYaml.expected.map((e) => ({
-    step: e.step,
-    target: e.target ?? null,
-    matcher: e.matcher,
-    value: e.value === undefined ? null : canonicalizeValue(e.value),
-  }));
-
   const assertBlocks = extractAssertStepBlocks(specSource, caseYaml);
 
   return sha256Hex({
     steps: normalizedSteps,
-    expected: normalizedExpected,
+    expected: normalizeExpected(caseYaml),
     assertBlocks,
   });
+}
+
+function normalizeExpected(caseYaml: CaseYaml) {
+  return caseYaml.expected.map((e) => ({
+    step: e.step, target: e.target ?? null, matcher: e.matcher,
+    value: e.value === undefined ? null : canonicalizeValue(e.value),
+    timeout_ms: e.timeout_ms,
+  }));
 }
 
 function normalizeSnippetsList(
@@ -211,15 +212,11 @@ export function computeContentHash(
     method: caseYaml.method,
     automation: caseYaml.automation,
     account_role: caseYaml.account_role ?? null,
+    extra_roles: caseYaml.extra_roles?.toSorted(),
     preconditions: caseYaml.preconditions,
     pict: caseYaml.pict ?? null,
     steps: caseYaml.steps,
-    expected: caseYaml.expected.map((e) => ({
-      step: e.step,
-      target: e.target ?? null,
-      matcher: e.matcher,
-      value: e.value === undefined ? null : canonicalizeValue(e.value),
-    })),
+    expected: normalizeExpected(caseYaml),
     spec: normalizeScript(specSource),
     snippets: normalizeSnippetsList(transitiveSnippets),
   });

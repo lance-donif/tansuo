@@ -37,6 +37,7 @@ requirement: REQ-123              # 需求编号或 "URL+一句话" 摘要
 owner: <当前提交人>
 priority: P0 | P1 | P2
 account_role: normal              # 可选，匹配 accounts.yaml 中的 role
+extra_roles: [auditor]            # 仅跨账号用例声明，角色列表非空且唯一
 preconditions: [已登录]
 pict: {model: pict/order_filter.txt, seed: 42}   # 仅 method: pairwise 时填写
 steps:
@@ -52,3 +53,20 @@ expected:
 *   每条 `expected` 必须明确 `step`（指向 `kind: assert` 步骤）、`matcher` 与精确 `value`（严禁写“显示正常”“提示友好”等模糊描述）。
 *   涉及动态造数断言时，在 `expected.value` 中使用 `{{testPrefix}}` 占位符。
 *   `automation: manual` 的用例不写 `.spec.ts`，仅进入本地 Excel 评审文档，不参与打包入库。
+
+## 独立前置与流式对话
+
+编辑用例在 S1（action）调用 `#snippets/seed-*`，以 `testPrefix` 造数并取得 ID，结束后在 `test.afterEach` 用接口清理。需要另一身份验权时，主账号由 `account_role` 指定，附加账号由 `extra_roles` 指定，使用 `authEnv.useContext(role)` 打开隔离页面。
+
+流式对话用三个步骤区分提交失败、思考失败和正文不符。S2 可向 `assertStep` 传入对话容器，使用相对选择器检查完成标识和错误提示。
+
+```yaml
+steps:
+  - {no: S1, kind: action, text: 提交问题}
+  - {no: S2, kind: assert, text: 思考完成且无错误提示}
+  - {no: S3, kind: assert, text: 校验回答正文}
+expected:
+  - {step: S2, target: ".thinking-done", matcher: toBeVisible, timeout_ms: 45000}
+  - {step: S2, target: ".error", matcher: toBeHidden}
+  - {step: S3, matcher: toContainText, value: "已完成"}
+```

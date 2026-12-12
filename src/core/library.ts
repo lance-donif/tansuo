@@ -88,6 +88,7 @@ export interface TrialRunContext {
 }
 
 export interface IngestDeps {
+  projectAuthSnippets?: Record<string, string[]>;
   libraryDir: string;
   resultsDir: string;
   sharedDir: string;
@@ -623,6 +624,8 @@ export async function ingestPackage(zipPath: string, deps: IngestDeps): Promise<
           yamlPath: candidate.yamlPath,
           specPath: candidate.specPath,
           snippetsDir: pkgSnippetsDir,
+          authSnippets: deps.projectAuthSnippets?.[project],
+          authSnippetsDir: pkgSnippetsDir,
           approvalPath: candidate.approvalPath ?? undefined,
           playwrightVersion: manifest.playwright_version,
         });

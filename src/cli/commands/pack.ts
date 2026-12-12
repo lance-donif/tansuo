@@ -96,6 +96,8 @@ export async function runPackCommand(args: string[], configPath: string): Promis
   const result = packCases({
     rootDir,
     kbDir: resolve(config.kb_dir),
+    authSnippets: [...new Set(Object.values(config.projects[project]?.auth_snippets ?? {}))],
+    authSnippetsDir: join(resolve(config.kb_dir), project, "snippets"),
     project,
     submitter: resolvedSubmitter,
     outDir: resolvedOutDir,

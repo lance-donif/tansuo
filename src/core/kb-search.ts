@@ -1,11 +1,22 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import MiniSearch from "minisearch";
 import { parse as parseYaml } from "yaml";
 
-export type KbEntryKind = "glossary" | "component" | "snippet";
+import { readCaseIndexEntry, type CaseIndexEntry } from "./kb-sync.ts";
+import { readJson } from "./yaml-io.ts";
 
-export interface KbDocEntry {
+export interface KbSearchOptions {
+  includeCases?: boolean;
+  casesDir?: string;
+  nodeFilter?: string;
+}
+
+type CaseFields = Partial<Pick<CaseIndexEntry, "case_id" | "node" | "owner" | "co_owners" | "snippets_used">>;
+
+export type KbEntryKind = "glossary" | "component" | "snippet" | "case";
+
+export interface KbDocEntry extends CaseFields {
   id: string;
   kind: KbEntryKind;
   project: string;
@@ -19,7 +30,7 @@ export interface KbDocEntry {
   summary: string;
 }
 
-export interface KbSearchHit {
+export interface KbSearchHit extends CaseFields {
   id: string;
   kind: KbEntryKind;
   project: string;
@@ -235,19 +246,46 @@ function loadSnippets(projectDir: string, project: string): KbDocEntry[] {
   return entries;
 }
 
+function loadCases(kbDir: string, project: string, options: KbSearchOptions): KbDocEntry[] {
+  const index = join(kbDir, project, "cases_index.json");
+  const items = new Map<string, { entry: CaseIndexEntry; path: string; relative_path: string }>();
+  if (existsSync(index)) {
+    const data = readJson<{ schema_version: number; project: string; cases: CaseIndexEntry[] }>(index);
+    if (data.schema_version === 1 && data.project === project) {
+      for (const entry of data.cases) items.set(entry.case_id, { entry, path: index, relative_path: "cases_index.json" });
+    }
+  }
+  const dir = join(options.casesDir ?? join(dirname(resolve(kbDir)), "cases"), project);
+  for (const file of [...listFiles(dir, ".yaml"), ...listFiles(dir, ".yml")]) {
+    const path = join(dir, file);
+    const entry = readCaseIndexEntry(path);
+    if (entry) {
+      const shared = items.get(entry.case_id)?.entry;
+      if (shared) entry.co_owners = shared.co_owners;
+      items.set(entry.case_id, { entry, path, relative_path: `cases/${project}/${file}` });
+    }
+  }
+  return [...items.values()].map(({ entry, path, relative_path }) => ({
+    ...entry, kind: "case", id: "cases/" + entry.case_id, project, path, relative_path,
+    summary: entry.requirement, content: entry.requirement, frontmatter: {}, tags: ["case"],
+    terms: [entry.case_id, entry.node, entry.owner, ...entry.co_owners, ...entry.snippets_used],
+  }));
+}
+
 /**
  * Loads all KB entries (`glossary/*.md`, `components/*.md`, `snippets/*.ts`) for `project`
  * into memory. Never touches SQLite.
  */
-export function loadKbEntries(kbDir: string, project: string): KbDocEntry[] {
+export function loadKbEntries(kbDir: string, project: string, options: KbSearchOptions = {}): KbDocEntry[] {
   const projectDir = join(kbDir, project);
-  if (!existsSync(projectDir)) {
+  if (!options.includeCases && !existsSync(projectDir)) {
     return [];
   }
   return [
     ...loadMarkdownKind(projectDir, project, "glossary"),
     ...loadMarkdownKind(projectDir, project, "components"),
     ...loadSnippets(projectDir, project),
+    ...(options.includeCases ? loadCases(kbDir, project, options) : []),
   ];
 }
 
@@ -329,7 +367,7 @@ function createKbTokenizer(glossaryTerms: string[]): (text: string) => string[] 
   };
 }
 
-interface IndexedDoc {
+interface IndexedDoc extends CaseFields {
   id: string;
   kind: KbEntryKind;
   project: string;
@@ -353,13 +391,14 @@ export function searchKb(
   project: string,
   query: string,
   limit = 10,
+  options: KbSearchOptions = {},
 ): KbSearchHit[] {
   const trimmedQuery = query.trim();
   if (!trimmedQuery || limit <= 0) {
     return [];
   }
 
-  const entries = loadKbEntries(kbDir, project);
+  const entries = loadKbEntries(kbDir, project, options);
   if (entries.length === 0) {
     return [];
   }
@@ -374,7 +413,8 @@ export function searchKb(
   const tokenize = createKbTokenizer(glossaryTerms);
   const miniSearch = new MiniSearch<IndexedDoc>({
     fields: ["title", "termsText", "tagsText", "content"],
-    storeFields: ["id", "kind", "project", "path", "relative_path", "title", "summary", "terms", "tags"],
+    storeFields: ["id", "kind", "project", "path", "relative_path", "title", "summary", "terms", "tags",
+      "case_id", "node", "owner", "co_owners", "snippets_used"],
     tokenize,
     processTerm: (term) => {
       const normalized = term.trim().toLowerCase();
@@ -389,12 +429,7 @@ export function searchKb(
   });
 
   const docs: IndexedDoc[] = entries.map((entry) => ({
-    id: entry.id,
-    kind: entry.kind,
-    project: entry.project,
-    path: entry.path,
-    relative_path: entry.relative_path,
-    title: entry.title,
+    ...entry,
     termsText: entry.terms.join(" "),
     tagsText: entry.tags.join(" "),
     content: entry.content,
@@ -405,7 +440,9 @@ export function searchKb(
 
   miniSearch.addAll(docs);
 
-  const results = miniSearch.search(trimmedQuery).slice(0, limit);
+  const results = miniSearch.search(trimmedQuery)
+    .filter(hit => hit.kind !== "case" || !options.nodeFilter || hit.node === options.nodeFilter)
+    .slice(0, limit);
   return results.map((hit) => ({
     id: String(hit.id),
     kind: hit.kind as KbEntryKind,
@@ -415,6 +452,8 @@ export function searchKb(
     title: String(hit.title),
     summary: String(hit.summary),
     score: hit.score,
+    ...(hit.kind === "case" ? { case_id: hit.case_id, node: hit.node, owner: hit.owner,
+      co_owners: hit.co_owners, snippets_used: hit.snippets_used } : {}),
     terms: Array.isArray(hit.terms) ? (hit.terms as string[]) : [],
     tags: Array.isArray(hit.tags) ? (hit.tags as string[]) : [],
     matchedTerms: hit.terms,

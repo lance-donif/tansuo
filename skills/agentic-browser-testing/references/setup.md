@@ -1,70 +1,88 @@
 # Agentic Browser Test Setup
 
-Concrete configs for running a goal-driven browser agent with Playwright MCP, plus the
-bounded host-adapter configuration referenced from SKILL.md.
+Concrete setup for running a goal-driven browser agent through the Playwright CLI that the
+AI Tester plugin provides, plus the bounded host-adapter configuration referenced from
+SKILL.md.
 
-## 1. Install and register Playwright MCP
+## 1. Use the Playwright CLI the plugin provides
 
-Playwright MCP is accessibility-tree-first: every interaction returns a structured
-`browser_snapshot` of roles, refs, and accessible names instead of a
-screenshot. You do **not** feed the model pixels by default.
+There is no browser server to install or register. Installing the `ai-tester` DSH plugin
+brings a pinned Playwright: its CLI, its Chromium build, and the official `playwright-cli`
+skill. The agent drives the browser by running CLI commands through the plugin's launcher:
 
-```jsonc
-// .mcp.json (Claude Code) — register the server, headless, with an isolated profile
-{
-  "mcpServers": {
-    "playwright": {
-      "command": "npx",
-      "args": [
-        "@playwright/mcp@latest",
-        "--headless",
-        "--isolated",                 // fresh profile each run, no leaked state
-        "--viewport-size=1280,720"    // pin viewport so the a11y tree is stable
-      ]
-    }
-  }
-}
+```text
+"<node>" "<plugin>/dist/plugins/dsh-ai-tester/playwright-cli.js" --run <run-id> --role <role> <command> [args]
 ```
 
-Core tools the agent uses (all snapshot/ref based, no coordinates):
+The exact prefix on this machine is printed in the "本机 Runtime 与约定" block of every AI
+Tester skill, and the rules that override the upstream examples sit at the top of the
+`playwright-cli` skill. Each `--run` + `--role` pair gets:
 
-| Tool | Purpose |
-|------|---------|
-| `browser_navigate` | Go to the seeded entry URL |
-| `browser_snapshot` | Capture the accessibility tree (role / ref / accessible name) |
-| `browser_click` | Click an element by its `ref` from the latest snapshot |
-| `browser_type` | Type into a field by `ref` |
-| `browser_wait_for` | Wait for text to appear/disappear (NOT a fixed sleep) |
+- **A private browser.** Headless, non-persistent Chromium from the project's
+  `browser_executable_path` or the build installed for the plugin's Playwright version.
+  Nothing is downloaded; a missing browser is an error, not an install.
+- **A private configuration.** Browser, launch options and output directory come from a
+  per-task config. Global Playwright CLI configuration and browser-selection environment
+  variables are removed before the command runs, so the agent cannot swap the browser,
+  profile or launch options from the environment.
+- **A bounded surface.** `attach`, the `open` flags `--browser` / `--profile` /
+  `--persistent` / `--headed` / `--device` / `--mobile` / `--config`, the storage commands
+  (`state-load`, `state-save`, `cookie-*`, `localstorage-*`, `sessionstorage-*`) and the
+  workspace-wide commands (`install`, `install-browser`, `show`, `tray`, `close-all`,
+  `kill-all`, `delete-data`) are rejected.
+- **Disposable output.** Snapshots and screenshots land in a per-task temporary directory;
+  the paths the CLI prints are absolute and can be read directly. Raw exploration output
+  never goes into the project, a case package, a report or the knowledge base.
+- **An idle timeout.** A session with no command for 5 minutes is closed. Always finish
+  with `close` for your own `--run` and `--role`, whether the goal passed or failed.
 
-`browser_take_screenshot` exists but is for human-readable evidence/debugging only —
-never as the assertion input.
+Core commands the agent uses (all snapshot/ref based):
+
+| Command | Purpose |
+|---------|---------|
+| `open <url>` | Start the session's browser on the seeded entry URL |
+| `snapshot` | Capture the accessibility tree (role / ref / accessible name) |
+| `click <ref>` | Click an element by its `ref` from the latest snapshot |
+| `fill <ref> <text>` | Fill a field by `ref` (`type` sends the text keystroke by keystroke) |
+| `find <text>` | Search the current snapshot for text and return matching nodes with context |
+| `requests`, `request <n>` | List network requests since the page loaded, then show one in full |
+
+There is no sleep command: `click` and `fill` wait for the element to be actionable, and a
+changed page is read with a fresh `snapshot`. If a flow depends on a breakpoint, set the
+viewport explicitly with `resize <w> <h>` at the start of the run.
+
+`screenshot` exists but is for human-readable evidence/debugging only — never as the
+assertion input.
 
 ## 2. The goal prompt (the whole point — no script)
 
 The agent receives a natural-language goal plus an **explicit success assertion**. It
-explores via `browser_snapshot` and decides its own clicks. There is no `page.goto`,
+explores via `snapshot` and decides its own clicks. There is no `page.goto`,
 no `page.locator`, no `data-testid` hunting.
 
 ```text
 GOAL: Complete a guest checkout for one in-stock item and reach the order
       confirmation page.
 
-START: navigate to {{SEEDED_URL}}/products/seed-sku-001  (seeded, in stock)
+START: open {{SEEDED_URL}}/products/seed-sku-001  (seeded, in stock)
 
 RULES:
-- Read the accessibility snapshot to find controls; act by ref.
-- Bounded to {{MAX_STEPS}} steps. If you cannot progress, FAIL — do not loop.
+- Read the page snapshot to find controls; act by ref from the latest snapshot.
+- Run every browser command through the AI Tester launcher with this task's
+  --run and --role, and finish with close.
+- Bounded to {{MAX_STEPS}} browser commands. If you cannot progress, FAIL — do not loop.
 - Do NOT invent data; use the seeded fixture values only.
 
-SUCCESS (all must hold — assert against the final browser_snapshot, not a screenshot):
+SUCCESS (all must hold — assert against the final snapshot, not a screenshot):
 - URL matches /order/confirmation/.+
 - Snapshot contains text "Order confirmed" AND an order number matching /#\d{6,}/
 NEGATIVE (forbidden state — fail fast if seen):
 - Still on a URL matching /checkout|/cart  → FAIL
 - Snapshot contains role="alert" with "payment failed" → FAIL
 
-OUTPUT: observations, tool evidence references, and whether the exploration is complete.
-The host adapter records the actual step count and run identity. A separate oracle decides pass/fail.
+OUTPUT: observations, evidence references (snapshot paths, request numbers), and whether
+the exploration is complete. The host adapter records the actual step count and run identity.
+A separate oracle decides pass/fail.
 ```
 
 The harness, not this prompt or the model, must execute the success and forbidden-state checks.
@@ -98,7 +116,7 @@ Repeatability controls:
 5. **Snapshot-based assertion** — assert against the accessibility tree, never pixels.
 
 What NOT to do: bumping temperature for "smarter" exploration, `retry-until-pass`,
-`waitForTimeout` sleeps, or screenshot-diff assertions. Those mask flakiness instead of
+sleep-and-recheck loops, or screenshot-diff assertions. Those mask flakiness instead of
 removing it.
 
 ## 4. Cost and latency controls

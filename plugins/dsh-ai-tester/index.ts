@@ -1,11 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { createDefaultConfig, loadConfig, type AitestConfig } from "../../src/core/config.ts";
+import { resolvePinnedPlaywright, type PinnedPlaywright } from "./pinned-playwright.ts";
 import {
   runHiveExploration,
   type HiveExploreOptions,
@@ -65,27 +64,11 @@ export interface CordisSkillsService {
   registerProvider(factory: (control: CordisSkillProviderControl) => CordisSkillProvider): unknown;
 }
 
-export interface CordisMcpManager {
-  register(
-    name: string,
-    entry: {
-      transport: "stdio" | "streamable-http";
-      command?: string;
-      args?: string[];
-      toolLoading?: "eager" | "on-demand";
-    },
-  ): () => void;
-}
-
 export interface CordisContext {
   skills: CordisSkillsService;
   logger?: {
     warn(message: string): void;
   };
-  inject?: (
-    deps: readonly string[],
-    callback: (scope: { mcpManager?: CordisMcpManager }) => void,
-  ) => void;
 }
 
 export interface DshPluginConfig {
@@ -211,7 +194,8 @@ export const inject = ["skills"] as const;
 
 /**
  * Cordis plugin entry invoked by DeepSeek Harness when loading the `ai-tester` bundle.
- * Registers all flat `<kebab-case>/SKILL.md` directories under `skills/` into `ctx.skills`.
+ * Registers all flat `<kebab-case>/SKILL.md` directories under `skills/` and the official
+ * `playwright-cli` skill of the pinned Playwright into `ctx.skills`.
  */
 export function apply(ctx: CordisContext): void {
   const skillsDir = resolveDefaultSkillsDir();
@@ -219,6 +203,33 @@ export function apply(ctx: CordisContext): void {
     ctx.logger?.warn(`[ai-tester] Skills directory not found: ${skillsDir}`);
     return;
   }
+
+  let pinned: PinnedPlaywright | undefined;
+  try {
+    pinned = resolvePinnedPlaywright();
+  } catch (err) {
+    ctx.logger?.warn(
+      `[ai-tester] Playwright CLI discovery failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const pkgRoot = resolvePackageRoot();
+  const cliPrefix = pinned
+    ? `"${process.execPath}" "${join(pkgRoot, "dist", "plugins", "dsh-ai-tester", "playwright-cli.js")}"`
+    : "";
+  const runtimeBlock = [
+    "",
+    "## 本机 Runtime 与约定",
+    `- aitest CLI: \`node "${join(pkgRoot, "dist", "cli", "index.js")}"\``,
+    `- 夹具导入: \`import { test, expect, EnvError } from "ai-tester/fixtures";\``,
+    ...(pinned
+      ? [
+          `- Playwright CLI（仅浏览器探索）: \`${cliPrefix} --run <run-id> --role <role> <command>\`，每次调用带相同的 \`--run\` 与 \`--role\`，规则见 \`playwright-cli\` 技能开头的「AI Tester 调用规则」`,
+        ]
+      : []),
+    `- 技能资源根目录: \`${skillsDir}\``,
+    `- 速查表已覆盖的 CLI / YAML / 夹具规范直接套用，启动阶段不要泛读插件源码目录；CLI 输出的 \`[Snapshot](...)\` 和截图都是绝对路径，可直接读取；存在遮罩弹窗时先关闭实际可点击按钮或按 Escape 确认消失。`,
+  ].join("\n");
 
   ctx.skills.registerProvider(() => ({
     name: "ai-tester",
@@ -275,7 +286,36 @@ export function apply(ctx: CordisContext): void {
         }
       }
 
-      return { candidates, complete: true };
+      let officialLoaded = false;
+      if (pinned) {
+        const skillMdPath = pinned.skillFile;
+        try {
+          const parsed = parseSkillFrontmatter(readFileSync(skillMdPath, "utf8"));
+          if (!parsed) throw new Error("missing or invalid frontmatter");
+          candidates.push({
+            path: skillMdPath,
+            name: parsed.name,
+            description: parsed.description,
+            ...(parsed.whenToUse ? { whenToUse: parsed.whenToUse } : {}),
+            invocation: {
+              modelInvocable: parsed.modelInvocable,
+              userInvocable: parsed.userInvocable,
+            },
+            source: "dependency",
+            provider: "ai-tester",
+            resourceBase: { kind: "directory", path: pinned.skillDir.split(sep).join("/") },
+            rank: BUNDLED_SKILL_RANK,
+            locator: skillMdPath,
+          });
+          officialLoaded = true;
+        } catch (err) {
+          ctx.logger?.warn(
+            `[ai-tester] Failed to read skill "${skillMdPath}": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      return { candidates, complete: officialLoaded === (pinned !== undefined) };
     },
     async get(candidate, options) {
       options.signal?.throwIfAborted();
@@ -290,67 +330,30 @@ export function apply(ctx: CordisContext): void {
         return undefined;
       }
       const { rank: _rank, locator: _locator, ...summary } = candidate;
-      const pkgRoot = resolvePackageRoot();
-      const cliEntry = join(pkgRoot, "dist", "cli", "index.js");
-      let pwTestEntry = "";
-      try {
-        const req = createRequire(import.meta.url);
-        pwTestEntry = req.resolve("@playwright/test");
-      } catch {
-        // Fallback omitted if @playwright/test is unavailable
-      }
-      const runtimeBlock = [
-        "",
-        "## 本机 Runtime 与约定",
-        `- aitest CLI: \`node "${cliEntry}"\``,
-        `- 夹具导入: \`import { test, expect, EnvError } from "ai-tester/fixtures";\``,
-        ...(pwTestEntry ? [`- 探查 Playwright 入口（CJS 模块，临时探针脚本放在系统临时目录，用 \`const pw = await import("${pwTestEntry.split(sep).join("/")}"); const { chromium } = pw.default;\`）`] : []),
-        `- 技能资源根目录: \`${skillsDir}\``,
-        `- 速查表已覆盖的 CLI / YAML / 夹具规范直接套用，启动阶段不要泛读插件源码目录；如遇 MCP 返回的 \`[Snapshot](...)\` 绝对路径，可直接读取；存在遮罩弹窗时先关闭实际可点击按钮或按 Escape 确认消失。`,
-      ].join("\n");
-      return {
-        ...summary,
-        content: `${parsed.body}${runtimeBlock}`,
-      };
+      const official = pinned?.skillFile === candidate.locator;
+      const content = official && cliPrefix
+        ? invocationRules(cliPrefix) + parsed.body.replace(/\n## Installation\n[\s\S]*?(?=\n## |$)/, "")
+        : `${parsed.body}${runtimeBlock}`;
+      return { ...summary, content };
     },
   }));
+}
 
-  if (typeof ctx.inject === "function") {
-    ctx.inject(["mcpManager"], (scope) => {
-      if (!scope.mcpManager) return;
-      try {
-        const req = createRequire(import.meta.url);
-        const mcpPkgPath = req.resolve("@playwright/mcp/package.json");
-        const mcpCliPath = join(dirname(mcpPkgPath), "cli.js");
-        if (!existsSync(mcpCliPath)) return;
-
-        const mcpOutDir = join(tmpdir(), "aitest-playwright-mcp");
-        const args = [mcpCliPath, "--headless", "--isolated", "--file-paths", "absolute", "--output-dir", mcpOutDir];
-        try {
-          const pw = req("@playwright/test") as {
-            chromium?: { executablePath?: () => string };
-          };
-          const exePath = pw.chromium?.executablePath?.();
-          if (exePath && existsSync(exePath)) {
-            args.push("--executable-path", exePath);
-          }
-        } catch {
-          // Fall back to @playwright/mcp default browser resolution
-        }
-
-        scope.mcpManager.register("playwright", {
-          transport: "stdio",
-          command: process.execPath,
-          args,
-          toolLoading: "eager",
-        });
-      } catch (err) {
-        ctx.logger?.warn(
-          `[ai-tester] Playwright MCP registration skipped: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    });
-  }
+/** Rules that override the upstream examples wherever they conflict with AI Tester exploration. */
+function invocationRules(prefix: string): string {
+  return [
+    "## AI Tester 调用规则（优先于下文所有示例）",
+    "",
+    `- 命令前缀：下文示例里的 \`playwright-cli\` 一律写成 \`${prefix} --run <run-id> --role <role>\`；不要使用全局命令、\`npx\` 或任何安装命令。`,
+    "- 会话：每个探索任务开始时生成新的 run id（小写字母、数字、连字符，不超过 32 位），之后每条命令都带相同的 `--run` 和 `--role`；A/B 验权用两个不同的 `--role`，并分别在各自会话里确认登录身份。",
+    "- 收尾：成功或失败都调用 `close`，只关闭自己 `--run` 与 `--role` 的会话；闲置 5 分钟的会话会被自动关闭。",
+    "- 浏览器：只用项目 `aitest.config.yaml` 的 `browser_executable_path` 或已为插件所用 Playwright 版本安装的 Chromium，无头、非持久；`attach`、`--browser`、`--profile`、`--persistent`、`--headed`、`--device`、`--mobile`、`--config` 会被启动器拒绝。",
+    "- 禁用命令：`state-load`、`state-save`、`cookie-*`、`localstorage-*`、`sessionstorage-*` 会读取或导出登录态；`install`、`install-browser`、`show`、`tray`、`close-all`、`kill-all`、`delete-data` 不属于探索流程。",
+    "- 输出：快照与截图落在任务临时目录，`--filename` 只接受该目录内的绝对路径，通常直接省略；不要把原始探索产物写进项目、用例包、报告或知识库。",
+    "- 请求证据：`request-body` 与 `response-body` 只用于明确的合成测试数据；真实登录只保留路由、方法、状态码和非敏感测试标识，字段形状以授权的接口契约为准。",
+    "- 不要参考 `references/test-generation.md` 与 `references/storage-state.md`：用例由 `ai-tester` 与 `case-design` 技能编写，并经 `aitest approve` 签认。",
+    "",
+  ].join("\n");
 }
 
 /**
