@@ -13,7 +13,7 @@ node dist/cli/index.js --help
 node dist/cli/index.js serve --mode local
 ```
 
-从工作区根目录启动。默认只监听本机 3780 端口。DSH 的 Cordis 入口在宿主提供 WebView 时注册工作台并使用独立的本机端口。无 WebView 的宿主可使用上面的命令启动同一页面。只回放可信的本地脚本。
+从工作区根目录启动。默认只监听本机 3780 端口。[安装到 DSH Web](plugins/dsh-ai-tester/README.md) 后输入 `/aitest` 获取当前本地工作区的工作台链接。只回放可信的本地脚本。
 
 按 [配置示例](aitest.config.example.yaml) 和 [账号示例](accounts.example.yaml) 创建本机配置，填入测试项目和授权的测试账号。没有登录前置的项目省略 auth_snippets。指定已安装的 Chromium 路径，或运行 `pnpm exec playwright install chromium`。运行 `node dist/cli/index.js doctor` 验证浏览器、ONNX 和并发片段隔离。
 
@@ -39,6 +39,7 @@ node dist/cli/index.js serve --mode local
 | `pnpm test` | Node 单元测试及 Tear 属性测试 |
 | `pnpm run test:tear` | Bun 宿主的 Tear 模型测试，每项 200 轮 |
 | `pnpm run test:all` | 以上两类测试 |
+| `pnpm run test:dsh` | 使用 DSH_BIN 或 PATH 中的 dsh 测试真实 Web profile、工作台和 Todo 写入 |
 | `pnpm run test:workbench` | 构建后用模拟 Cordis 宿主、真实 Chromium、临时工作区及回环站点检查完整回放。可通过 CHROMIUM_PATH 指定浏览器 |
 
 参阅 [设计索引](docs/designs/SITEMAP.md)、[技能目录](skills/README.md)、[测试清单](egm_lite_checklist.md)。

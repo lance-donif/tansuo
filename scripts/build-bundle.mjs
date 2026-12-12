@@ -242,10 +242,7 @@ function main() {
     cpSync(doctorFixtureSrc, join(outDir, "scripts", "doctor-fixture"), { recursive: true });
   }
 
-  const dshPluginSrc = join(repoRoot, "plugins", "dsh-ai-tester");
-  if (existsSync(dshPluginSrc)) {
-    cpSync(dshPluginSrc, join(outDir, "plugins", "dsh-ai-tester"), { recursive: true });
-  }
+  cpSync(join(repoRoot, "cordis.patch.yml"), join(outDir, "cordis.patch.yml"));
 
   for (const exampleFile of ["aitest.config.example.yaml", "accounts.example.yaml"]) {
     const srcFile = join(repoRoot, exampleFile);
@@ -260,6 +257,9 @@ function main() {
     version: rootPkg.version,
     private: true,
     type: "module",
+    main: rootPkg.main,
+    exports: rootPkg.exports,
+    dsh: rootPkg.dsh,
     engines: rootPkg.engines,
     bin: rootPkg.bin,
     dependencies: rootPkg.dependencies,

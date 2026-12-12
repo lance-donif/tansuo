@@ -111,12 +111,26 @@ test("plugin → catalog → concurrent UI, API and mixed replay → downloadabl
     assert.ok(existsSync("cases/demo/reports/chat/"+mode+".spec.ts"));
   }
   cli("check","--project","demo");
-  let url, dispose, provider;
-  await apply({
-    skills:{registerProvider(factory){provider=factory({});}}, ui:{registerWebView(view){url=view.url;}},
-    on(event,fn){if(event==="dispose") dispose=fn;},
+  let command, provider;
+  const cleanup = [];
+  t.after(async () => { for (const dispose of cleanup.reverse()) await dispose(); });
+  apply({
+    skills:{registerProvider(factory){provider=factory({});}},
+    inject(keys,setup) {
+      assert.deepEqual(keys,["commands","workingDirectory"]);
+      setup({
+        effect(init){ cleanup.push(init()); },
+        workingDirectory:{get:() => workspace},
+        commands:{register(def){command=def;return () => {};}},
+      });
+    },
   });
-  t.after(async () => { await dispose(); });
+  assert.equal(command.name,"aitest");
+  const invoke = () => command.handler({agent:{session:{}},rawInput:""});
+  const [one,two] = await Promise.all([invoke(),invoke()]);
+  assert.equal(one.kind,"success",one.text);
+  assert.deepEqual(one,two);
+  const url = one.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
   const {candidates} = await provider.list({});
   assert.equal(candidates.filter(c => c.source === "bundled").length,12);
   assert.ok(candidates.some(c => c.name === "ai-tester"));

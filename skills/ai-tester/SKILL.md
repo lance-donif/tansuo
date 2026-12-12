@@ -17,6 +17,18 @@ user-invocable: true
 5. **执行**。用 `aitest run --project demo --cases C01,C02 --workers 2` 或工作台选择用例。不同用例隔离数据，单条流程按序执行。每个模块完成后更新计划状态和证据路径。用 ai-bug-triage 归类失败，定位漂移才用 selector-drift-recovery，修复建议必须复核。
 6. **交付**。coverage-analysis 对照来源清单查漏，按剩余预算补测。给出 Excel、report.md、bugs.md、summary.json、需求矩阵及 gaps.md 的路径。明确未完成模块、阻塞条件和下一次起点。不能把已探索范围等同全系统。
 
+## DSH 会话待办
+
+DSH 的计划模式用 `exit_plan_mode` 提交方案，不调用 `todo_write`。进入执行阶段后，多步骤测试由当前主会话调用原生 `todo_write`。先检查本轮已有事项，保留无关事项和已完成项。每次传入完整列表，写入会替换上一份列表。不要让子会话改写主会话的计划，也不要直接编辑 DSH 会话文件。
+
+每项只有 content 和 status。content 去除首尾空白后非空且唯一。状态仅允许 pending、in_progress、completed。按实际进度保持一项进行中，阻塞项保留 pending 并在本地计划说明原因。完成后立即更新整表，全部完成时保留完成项。
+
+```json
+{"todos":[{"content":"整理需求与业务节点","status":"completed"},{"content":"回放已选流程","status":"in_progress"},{"content":"交付报告与覆盖缺口","status":"pending"}]}
+```
+
+新一轮从 `meta/test-plan.md` 和执行证据恢复进度。宿主未提供该工具时只更新本地计划。用户可在 DSH Web 输入 `/aitest` 获取当前本地工作区的工作台链接。
+
 ## 回放约定
 
 - 用 `import { test, flow } from "ai-tester/fixtures"`。步骤用静态编号 `test.step("S1", ...)`，用返回值传递订单号等数据。断言步骤只调用一次 `await assertStep("S2", target)`，预期来自 YAML。

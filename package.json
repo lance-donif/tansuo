@@ -14,7 +14,7 @@
   },
   "engines": {
     "node": "^24.15.0 || >=26.13.1",
-    "dsh": ">=0.1.0-0 <1.0.0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -38,6 +38,7 @@
     "test": "node --test \"tests/**/*.test.ts\"",
     "test:tear": "tear test --runs 200",
     "test:all": "pnpm run test && pnpm run test:tear",
+    "test:dsh": "pnpm run build && node --test scripts/test-dsh.mjs",
     "test:workbench": "pnpm run build && node --test scripts/test-workbench.mjs"
   },
   "dependencies": {

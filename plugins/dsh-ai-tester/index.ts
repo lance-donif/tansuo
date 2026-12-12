@@ -3,17 +3,9 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { createDefaultConfig, loadConfig, type AitestConfig } from "../../src/core/config.ts";
+import { registerWorkbench, type WorkbenchScope } from "./workbench.ts";
 import { resolvePinnedPlaywright, type PinnedPlaywright } from "./pinned-playwright.ts";
-import {
-  runHiveExploration,
-  type HiveExploreOptions,
-  type HiveExploreResult,
-  type HiveHostBridge,
-  type HiveTaskSpec,
-} from "./hive.ts";
 
-export const EXPECTED_DSH_VERSION = "0.1.0";
 const BUNDLED_SKILL_RANK = 600;
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -65,55 +57,8 @@ export interface CordisSkillsService {
 }
 
 export interface CordisContext {
-  ui?: DshUiHost;
-  on?(event: "dispose", fn: () => Promise<void>): unknown;
   skills: CordisSkillsService;
-  logger?: {
-    warn(message: string): void;
-  };
-}
-
-export interface DshPluginConfig {
-  expectedDshVersion?: string;
-  configPath?: string;
-  skillsDir?: string;
-  serveUrl?: string;
-}
-
-export interface DshSkillsRegistry {
-  registerDirectory(dirPath: string): void;
-}
-
-export interface DshWebViewDescriptor {
-  id: string;
-  title: string;
-  url: string;
-}
-
-export interface DshUiHost {
-  registerWebView(view: DshWebViewDescriptor): void;
-}
-
-export interface DshHostContext {
-  dshVersion: string;
-  skills: DshSkillsRegistry;
-  ui?: DshUiHost;
-  hive?: HiveHostBridge;
-  registerCommand?: (name: string, handler: (args: Record<string, unknown>) => Promise<unknown>) => void;
-}
-
-export interface RegisteredDshPlugin {
-  name: string;
-  version: string;
-  dshVersion: string;
-  skillsDir: string;
-  serveUrl: string;
-  runHiveExplore(
-    project: string,
-    targetUrl: string,
-    goal: string,
-    tasks: HiveTaskSpec[],
-  ): Promise<HiveExploreResult>;
+  inject(keys: string[], setup: (scope: WorkbenchScope) => void): void;
 }
 
 function resolvePackageRoot(): string {
@@ -180,14 +125,6 @@ function parseSkillFrontmatter(raw: string): {
   };
 }
 
-function loadPluginAitestConfig(configPath?: string): AitestConfig {
-  const target = configPath ?? "./aitest.config.yaml";
-  if (existsSync(target)) {
-    return loadConfig(target);
-  }
-  return createDefaultConfig();
-}
-
 /**
  * Cordis plugin identity & required service injection for DSH bundle loading.
  */
@@ -199,10 +136,10 @@ export const inject = ["skills"] as const;
  * Registers all flat `<kebab-case>/SKILL.md` directories under `skills/` and the official
  * `playwright-cli` skill of the pinned Playwright into `ctx.skills`.
  */
-export async function apply(ctx: CordisContext): Promise<void> {
+export function apply(ctx: CordisContext): void {
   const skillsDir = resolveDefaultSkillsDir();
   if (!existsSync(skillsDir)) {
-    ctx.logger?.warn(`[ai-tester] Skills directory not found: ${skillsDir}`);
+    console.warn(`[ai-tester] Skills directory not found: ${skillsDir}`);
     return;
   }
 
@@ -210,7 +147,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
   try {
     pinned = resolvePinnedPlaywright();
   } catch (err) {
-    ctx.logger?.warn(
+    console.warn(
       `[ai-tester] Playwright CLI discovery failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
@@ -245,7 +182,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
           .map((entry) => entry.name)
           .sort();
       } catch (err) {
-        ctx.logger?.warn(
+        console.warn(
           `[ai-tester] Failed to scan skills directory "${skillsDir}": ${err instanceof Error ? err.message : String(err)}`,
         );
         return { candidates: [], complete: false };
@@ -262,7 +199,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
           const raw = readFileSync(skillMdPath, "utf8");
           const parsed = parseSkillFrontmatter(raw);
           if (!parsed) {
-            ctx.logger?.warn(`[ai-tester] Ignoring skill with invalid frontmatter: ${skillMdPath}`);
+            console.warn(`[ai-tester] Ignoring skill with invalid frontmatter: ${skillMdPath}`);
             continue;
           }
           candidates.push({
@@ -282,7 +219,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
             ...(parsed.metadata ? { metadata: parsed.metadata } : {}),
           });
         } catch (err) {
-          ctx.logger?.warn(
+          console.warn(
             `[ai-tester] Failed to read skill "${skillMdPath}": ${err instanceof Error ? err.message : String(err)}`,
           );
         }
@@ -311,7 +248,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
           });
           officialLoaded = true;
         } catch (err) {
-          ctx.logger?.warn(
+          console.warn(
             `[ai-tester] Failed to read skill "${skillMdPath}": ${err instanceof Error ? err.message : String(err)}`,
           );
         }
@@ -340,19 +277,7 @@ export async function apply(ctx: CordisContext): Promise<void> {
     },
   }));
 
-  if (ctx.ui?.registerWebView) {
-    const { startServeServer } = await import("../../src/web/server.ts");
-    const config = loadPluginAitestConfig();
-    const handle = await startServeServer({ ...config, serve: { host: "127.0.0.1", port: 0 } });
-    handle.server.unref();
-    try {
-      ctx.on?.("dispose", () => handle.close());
-      ctx.ui.registerWebView({ id: "ai-tester-dashboard", title: "AI 测试工作台", url: handle.url });
-    } catch (error) {
-      await handle.close();
-      throw error;
-    }
-  }
+  ctx.inject(["commands", "workingDirectory"], registerWorkbench);
 }
 
 /** Rules that override the upstream examples wherever they conflict with AI Tester exploration. */
@@ -370,79 +295,4 @@ function invocationRules(prefix: string): string {
     "- 不要参考 `references/test-generation.md` 与 `references/storage-state.md`：用例由 `ai-tester` 与 `case-design` 技能编写，并经 `aitest approve` 签认。",
     "",
   ].join("\n");
-}
-
-/**
- * Registers the AI Tester DSH thin plugin into a custom host context.
- * Preserved for programmatic callers; enforces exact `expectedDshVersion` when used directly.
- */
-export function registerPlugin(
-  hostCtx: DshHostContext,
-  pluginConfig: DshPluginConfig = {},
-): RegisteredDshPlugin {
-  const expectedVersion = pluginConfig.expectedDshVersion ?? EXPECTED_DSH_VERSION;
-  if (!hostCtx.dshVersion || hostCtx.dshVersion !== expectedVersion) {
-    throw new Error(
-      `[dsh-ai-tester] Incompatible DSH host version "${hostCtx.dshVersion || "unknown"}"; ` +
-        `exact version "${expectedVersion}" is required. Disable plugin and use skills/ directly.`,
-    );
-  }
-
-  const aitestConfig = loadPluginAitestConfig(pluginConfig.configPath);
-  const skillsDir = resolve(pluginConfig.skillsDir ?? resolveDefaultSkillsDir());
-  if (!existsSync(skillsDir)) {
-    throw new Error(`[dsh-ai-tester] Skills directory not found: ${skillsDir}`);
-  }
-
-  hostCtx.skills.registerDirectory(skillsDir);
-
-  const serveHost = aitestConfig.serve.host === "0.0.0.0" ? "127.0.0.1" : aitestConfig.serve.host;
-  const serveUrl = pluginConfig.serveUrl ?? `http://${serveHost}:${aitestConfig.serve.port}`;
-
-  if (hostCtx.ui) {
-    hostCtx.ui.registerWebView({
-      id: "ai-tester-dashboard",
-      title: "AI Tester",
-      url: serveUrl,
-    });
-  }
-
-  const runHiveExplore = async (
-    project: string,
-    targetUrl: string,
-    goal: string,
-    tasks: HiveTaskSpec[],
-  ): Promise<HiveExploreResult> => {
-    if (!hostCtx.hive) {
-      throw new Error("[dsh-ai-tester] DSH host does not provide a hive bridge.");
-    }
-    const exploreOpts: HiveExploreOptions = {
-      project,
-      targetUrl,
-      goal,
-      tasks,
-      dshConfig: aitestConfig.dsh,
-      bridge: hostCtx.hive,
-    };
-    return runHiveExploration(exploreOpts);
-  };
-
-  if (hostCtx.registerCommand) {
-    hostCtx.registerCommand("ai-tester.hive-explore", async (args) => {
-      const project = String(args.project ?? "");
-      const targetUrl = String(args.targetUrl ?? "");
-      const goal = String(args.goal ?? "");
-      const tasks = Array.isArray(args.tasks) ? (args.tasks as HiveTaskSpec[]) : [];
-      return runHiveExplore(project, targetUrl, goal, tasks);
-    });
-  }
-
-  return {
-    name: "dsh-ai-tester",
-    version: "0.1.0",
-    dshVersion: hostCtx.dshVersion,
-    skillsDir,
-    serveUrl,
-    runHiveExplore,
-  };
 }

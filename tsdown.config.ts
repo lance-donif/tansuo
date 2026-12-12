@@ -5,6 +5,7 @@ export default defineConfig({
     "cli/index": "src/cli/index.ts",
     "core/snippets-hook": "src/core/snippets-hook.ts",
     "fixtures/index": "src/fixtures/index.ts",
+    "web/workspace": "src/web/workspace.ts",
     "web/server": "src/web/server.ts",
     "plugins/dsh-ai-tester/index": "plugins/dsh-ai-tester/index.ts",
     "plugins/dsh-ai-tester/hive": "plugins/dsh-ai-tester/hive.ts",

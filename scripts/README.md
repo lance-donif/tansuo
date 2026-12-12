@@ -27,10 +27,12 @@
 ## Side Effects
 
 * [`build-bundle.mjs:main`](./build-bundle.mjs#L218-L221)：未传入 `--skip-build` 时在仓库根目录执行子进程 `pnpm run build`（或 `pnpm.cmd run build`）。
-* [`build-bundle.mjs:main`](./build-bundle.mjs#L228-L289)：删除并重建输出目录（默认为 `dist-bundle/ai-tester-<platform>`），向其中拷贝 `dist`、`skills`、可选静态资源 `src/web/static`（同时写入 `dist/web/static` 与 `src/web/static`）、可选 `scripts/doctor-fixture`、可选 `plugins/dsh-ai-tester`、可选示例配置（`aitest.config.example.yaml`、`accounts.example.yaml`）、生产 `node_modules` 以及可选 `models`/`browsers`/`node`。
+* [`build-bundle.mjs:main`](./build-bundle.mjs#L228-L289)：删除并重建输出目录（默认为 `dist-bundle/ai-tester-<platform>`），向其中拷贝 `dist`、`skills`、可选静态资源 `src/web/static`（同时写入 `dist/web/static` 与 `src/web/static`）、可选 `scripts/doctor-fixture`、DSH 组合包配置 `cordis.patch.yml`、可选示例配置（`aitest.config.example.yaml`、`accounts.example.yaml`）、生产 `node_modules` 以及可选 `models`/`browsers`/`node`。
 * [`build-bundle.mjs:main`](./build-bundle.mjs#L267-L323) 与 [`build-bundle.mjs:writeLaunchers`](./build-bundle.mjs#L173-L207)：在输出目录写入精简 `package.json`、启动脚本（`aitest.cmd` 或 `aitest`，非 Windows 下尝试设置 `0o755` 权限）与 `bundle-manifest.json`，并向标准输出打印构建摘要。
 
 ## Verification
+
+- `pnpm run test:dsh` 使用真实 DSH Web 与临时配置，见[插件说明](../plugins/dsh-ai-tester/README.md)。
 
 * Run: `node scripts/build-bundle.mjs --help`
 * Run: `pnpm test`
